@@ -60,7 +60,7 @@ sürüm (25 Kasım 2026'dan sonraki build'ler; TestFlight'taki 3–5 Kasım tari
 eski 1.0.4 build'lerinde bu düzeltme yok). Xcode 27 (iOS 27 SDK) ile derlenmiş
 önceki build'ler (mağazadaki 1.0.3 dahil) iOS 27'de açılır açılmaz kapanıyor;
 iOS 27'deki kullanıcıya bu uyarı da gösterilemez, uygulamayı ancak App Store'dan
-güncelleyerek açabilir. Bu yüzden 1.0.4 mağazada yayına çıkınca
+güncelleyerek açabilir. 1.0.4 mağazada yayında; bu yüzden
 `iosMinSupportedVersion` 1.0.4 yapılır: iOS 26'daki kullanıcılar iOS 27'ye
 geçmeden güncellemiş olur.
 
@@ -129,14 +129,15 @@ zorunluluğu kaldırırsa yeniden başlatmadan uygulamaya döner.
 - 5 Kasım 2026'dan önce derlenen build'ler sürümü elle tutulan bir sabitten
   okuyordu; mağazadaki 1.0.3 ve TestFlight'taki eski 1.0.4 build'leri dahil
   hepsi kendini **1.0.2** olarak bildirir. Sonraki build'ler sürümü
-  `package_info_plus` ile gerçekten okur ve mağazaya 1.0.4 olarak çıkar (repoda
+  `package_info_plus` ile gerçekten okur ve mağazaya 1.0.4 olarak çıktı (repoda
   bir süre 1.0.5 ve 1.0.6 yazan sürüm, mağazada 1.0.3'ten sonra yayına çıkan
-  olmadığı için 1.0.4'e çekildi). Bu yüzden:
+  olmadığı için 1.0.4'e çekilmişti). Bu yüzden:
   - En düşük sürüm 1.0.2'den büyük olduğu sürece eski build'lerin hepsi
     engellenir; mağazadaki 1.0.4 kurulunca engel kalkar.
-  - Mağazada 1.0.4 yayına çıkmadan en yeni ya da en düşük sürüme `1.0.3` ya da
-    `1.0.4` yazılmaz: 1.0.3 kullananlara mağazada daha yenisi yokken güncelleme
-    söylenir, zorunluysa çıkışsız kalırlar.
+- 1.0.4 yayına çıktıktan sonra repodaki sürüm 1.0.5'e geçti: App Store Connect
+  yayına çıkmış bir sürüme yeni build kabul etmiyor. TestFlight'taki 5 Kasım
+  tarihli eski 1.0.5 build'leri kendini 1.0.5 bildirir ama UIScene düzeltmesi
+  onlarda yok; yalnızca TestFlight kullananları ilgilendirir.
 - Bu build'lerde App Store numarası uygulamanın içinde boştu: Firestore'da
   `iosAppId: "6756973059"` yoksa kontrol iOS'ta **sessiz kalır** (kullanıcıya
   hiçbir yere gitmeyen bir buton göstermemek için).
