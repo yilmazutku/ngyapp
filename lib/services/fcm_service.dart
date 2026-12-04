@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:app_badge_plus/app_badge_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/app_constants.dart';
 import '../pages/admin_chat_page.dart';
@@ -110,6 +111,12 @@ class FcmService {
   static const Set<String> multiDeviceUids = {
     '0MvvbZsjbmNPW4QYShRNSOOtkE43', // Nilay
   };
+
+  static const String _chatMutedTokensField = 'chatMutedFcmTokens';
+  static const String _chatMutedKeyPrefix = 'chatNotifications.muted.';
+  static const Duration _chatMuteWriteTimeout = Duration(seconds: 5);
+
+  SharedPreferences? _prefs;
 
   // Global navigator key for notification tap navigation
   GlobalKey<NavigatorState>? _navigatorKey;
@@ -303,7 +310,8 @@ class FcmService {
     final isChatNotification = type == 'chat' || type == 'chat_admin';
     final isAnnouncementNotification = type == 'news';
     
-    if (isChatNotification && !showInAppChatNotifications) {
+    if (isChatNotification &&
+        (!showInAppChatNotifications || _isChatMuted(currentUser?.uid))) {
       return;
     }
     if (isAnnouncementNotification && !showInAppAnnouncementNotifications) {
@@ -564,13 +572,45 @@ class FcmService {
     try {
       _listenForTokenRefresh();
 
-      final token = await _messaging.getToken();
+      final token = await _token();
       if (token == null) {
         return;
       }
 
       await _saveTokenIfChanged(user.uid, token);
     } catch (e) {
+    }
+  }
+
+  Future<String?> _token() => _messaging.getToken();
+
+  bool _isChatMuted(String? uid) =>
+      uid != null && (_prefs?.getBool('$_chatMutedKeyPrefix$uid') ?? false);
+
+  Future<bool> isChatNotificationsMuted() async {
+    final User? user = _auth.currentUser;
+    if (user == null) return false;
+    _prefs ??= await SharedPreferences.getInstance();
+    return _isChatMuted(user.uid);
+  }
+
+  Future<bool> setChatNotificationsMuted(bool muted) async {
+    final User? user = _auth.currentUser;
+    if (!isSupported || user == null) return false;
+    final SharedPreferences prefs =
+        _prefs ??= await SharedPreferences.getInstance();
+    await prefs.setBool('$_chatMutedKeyPrefix${user.uid}', muted);
+    try {
+      final String? token = await _token().timeout(_chatMuteWriteTimeout);
+      if (token == null) return false;
+      await _firestore.collection('users').doc(user.uid).update({
+        _chatMutedTokensField: muted
+            ? FieldValue.arrayUnion([token])
+            : FieldValue.arrayRemove([token]),
+      }).timeout(_chatMuteWriteTimeout);
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -581,6 +621,10 @@ class FcmService {
   /// Cihazdaki eski bir kopyayla karşılaştırılsaydı, kayıt bu arada başka bir
   /// cihazınkine dönmüşken yazma atlanabilirdi.
   Future<void> _saveTokenIfChanged(String uid, String token) async {
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+    } catch (e) {
+    }
     final userDoc = _firestore.collection('users').doc(uid);
     Map<String, dynamic>? data;
     try {
@@ -592,7 +636,8 @@ class FcmService {
       // Sunucuya ulaşılamadı: koşulsuz yazılır.
     }
 
-    final Map<String, Object>? update = tokenSaveUpdate(uid, token, data);
+    final Map<String, Object>? update = tokenSaveUpdate(uid, token, data,
+        chatMuted: _prefs == null ? null : _isChatMuted(uid));
     if (update == null) return;
 
     // update (set-merge değil): kullanıcı kaydı cihazda yokken çevrimdışı
@@ -609,19 +654,29 @@ class FcmService {
   static Map<String, Object>? tokenSaveUpdate(
     String uid,
     String token,
-    Map<String, dynamic>? data,
-  ) {
+    Map<String, dynamic>? data, {
+    bool? chatMuted,
+  }) {
     final bool isLatest = data?['fcmToken'] == token;
+    final Map<String, Object> update = {};
     if (!multiDeviceUids.contains(uid)) {
-      return isLatest ? null : {'fcmToken': token};
+      if (!isLatest) update['fcmToken'] = token;
+    } else if (!isLatest || !_listContains(data?['fcmTokens'], token)) {
+      update['fcmToken'] = token;
+      update['fcmTokens'] = FieldValue.arrayUnion([token]);
     }
-    final Object? listed = data?['fcmTokens'];
-    if (isLatest && listed is List && listed.contains(token)) return null;
-    return {
-      'fcmToken': token,
-      'fcmTokens': FieldValue.arrayUnion([token]),
-    };
+    if (chatMuted != null &&
+        isAdmin(uid) &&
+        chatMuted != _listContains(data?[_chatMutedTokensField], token)) {
+      update[_chatMutedTokensField] = chatMuted
+          ? FieldValue.arrayUnion([token])
+          : FieldValue.arrayRemove([token]);
+    }
+    return update.isEmpty ? null : update;
   }
+
+  static bool _listContains(Object? list, String token) =>
+      list is List && list.contains(token);
 
   /// Çıkışta [uid] kaydından bu cihazın jetonunu ([token]) kaldıran alanlar;
   /// kayıtta yoksa null. Kayıt okunamadıysa ([data] null) koşulsuz
@@ -639,13 +694,15 @@ class FcmService {
         if (multiDevice) 'fcmTokens': FieldValue.arrayRemove([token]),
       };
     }
-    final Object? listed = data['fcmTokens'];
-    final bool inList = listed is List && listed.contains(token);
+    final bool inList = _listContains(data['fcmTokens'], token);
     final bool isLatest = data['fcmToken'] == token;
-    if (!inList && !isLatest) return null;
+    final bool chatMuted =
+        isAdmin(uid) && _listContains(data[_chatMutedTokensField], token);
+    if (!inList && !isLatest && !chatMuted) return null;
     return {
       if (isLatest) 'fcmToken': FieldValue.delete(),
       if (inList) 'fcmTokens': FieldValue.arrayRemove([token]),
+      if (chatMuted) _chatMutedTokensField: FieldValue.arrayRemove([token]),
     };
   }
 
@@ -691,8 +748,7 @@ class FcmService {
     final String token;
     try {
       // Çevrimdışıyken jeton okuması da uzun sürebilir: çıkışı bekletmesin.
-      final String? current =
-          await _messaging.getToken().timeout(_logoutWriteTimeout);
+      final String? current = await _token().timeout(_logoutWriteTimeout);
       if (current == null) return;
       token = current;
     } catch (e) {

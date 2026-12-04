@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ngy_app/providers/chat_manager_new.dart';
 import 'package:ngy_app/services/fcm_service.dart';
 
 void main() {
@@ -18,9 +19,14 @@ void main() {
       (await userDoc(uid).get()).data()!;
 
   /// Uygulamanın girişte yaptığı gibi: kayıt okunur, gerekirse güncellenir.
-  Future<Map<String, Object>?> save(String uid, String token) async {
-    final Map<String, Object>? update =
-        FcmService.tokenSaveUpdate(uid, token, await dataOf(uid));
+  Future<Map<String, Object>?> save(
+    String uid,
+    String token, {
+    bool? chatMuted,
+  }) async {
+    final Map<String, Object>? update = FcmService.tokenSaveUpdate(
+        uid, token, await dataOf(uid),
+        chatMuted: chatMuted);
     if (update != null) await userDoc(uid).update(update);
     return update;
   }
@@ -137,6 +143,113 @@ void main() {
       final Map<String, dynamic> data = await dataOf(nilay);
       expect(data['fcmTokens'], ['tel']);
       expect(data.containsKey('fcmToken'), isFalse);
+    });
+  });
+
+  group('sohbet bildirimlerini yalnızca bir cihazda kapatma', () {
+    final String secondAdmin =
+        ChatManager.adminIds.difference(ChatManager.chatOfficeIds).first;
+
+    setUp(() async {
+      await userDoc(nilay).set({'name': 'Nilay'});
+      await userDoc(secondAdmin).set({'name': 'Admin'});
+    });
+
+    test('kapatılan cihazın jetonu listeye girer, diğer cihazınki girmez',
+        () async {
+      await save(nilay, 'tel', chatMuted: false);
+      await save(nilay, 'mac', chatMuted: true);
+
+      final Map<String, dynamic> data = await dataOf(nilay);
+      expect(data['fcmTokens'], ['tel', 'mac']);
+      expect(data['chatMutedFcmTokens'], ['mac']);
+    });
+
+    test('cihaz zaten kapalı olarak kayıtlıysa yeniden yazılmaz', () async {
+      await save(nilay, 'mac', chatMuted: true);
+
+      expect(await save(nilay, 'mac', chatMuted: true), isNull);
+    });
+
+    test('bildirimleri yeniden açılan cihaz listeden çıkar', () async {
+      await save(nilay, 'tel', chatMuted: true);
+      await save(nilay, 'mac', chatMuted: true);
+
+      await save(nilay, 'mac', chatMuted: false);
+
+      final Map<String, dynamic> data = await dataOf(nilay);
+      expect(data['chatMutedFcmTokens'], ['tel']);
+      expect(data['fcmTokens'], ['tel', 'mac']);
+    });
+
+    test('jetonu yenilenen kapalı cihazın yeni jetonu da listeye girer',
+        () async {
+      await save(nilay, 'mac', chatMuted: true);
+      await save(nilay, 'mac-yeni', chatMuted: true);
+
+      expect((await dataOf(nilay))['chatMutedFcmTokens'], contains('mac-yeni'));
+    });
+
+    test('tek jetonlu admin de kendi cihazında kapatabilir', () async {
+      await save(secondAdmin, 'tel', chatMuted: true);
+
+      final Map<String, dynamic> data = await dataOf(secondAdmin);
+      expect(data['fcmToken'], 'tel');
+      expect(data['chatMutedFcmTokens'], ['tel']);
+    });
+
+    test('danışanın kaydına liste yazılmaz', () {
+      expect(
+        FcmService.tokenSaveUpdate(client, 'tel', {'name': 'Ayşe'},
+            chatMuted: true),
+        {'fcmToken': 'tel'},
+      );
+      expect(
+        FcmService.tokenSaveUpdate(
+          client,
+          'tel',
+          {
+            'fcmToken': 'tel',
+            'chatMutedFcmTokens': ['tel'],
+          },
+          chatMuted: false,
+        ),
+        isNull,
+      );
+    });
+
+    test('cihazın tercihi okunamazsa listeye dokunulmaz', () async {
+      await save(nilay, 'mac', chatMuted: true);
+
+      expect(await save(nilay, 'mac'), isNull);
+      expect((await dataOf(nilay))['chatMutedFcmTokens'], ['mac']);
+    });
+
+    test('kayıt okunamazsa kapalı cihaz yine listeye eklenir', () {
+      expect(
+        FcmService.tokenSaveUpdate(nilay, 'mac', null, chatMuted: true)!.keys,
+        containsAll(['fcmToken', 'fcmTokens', 'chatMutedFcmTokens']),
+      );
+      expect(
+        FcmService.tokenSaveUpdate(nilay, 'mac', null, chatMuted: false)!.keys,
+        isNot(contains('chatMutedFcmTokens')),
+      );
+    });
+
+    test('çıkışta cihaz listeden de çıkar, diğer cihazınki kalır', () async {
+      await save(nilay, 'tel', chatMuted: true);
+      await save(nilay, 'mac', chatMuted: true);
+
+      await logout(nilay, 'tel');
+
+      final Map<String, dynamic> data = await dataOf(nilay);
+      expect(data['fcmTokens'], ['mac']);
+      expect(data['chatMutedFcmTokens'], ['mac']);
+    });
+
+    test('çevrimdışı çıkış listeye dokunmaz', () {
+      expect(FcmService.tokenRemovalUpdate(nilay, 'tel', null)!.keys,
+          ['fcmToken', 'fcmTokens']);
     });
   });
 }

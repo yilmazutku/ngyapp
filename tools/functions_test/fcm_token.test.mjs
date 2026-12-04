@@ -1,7 +1,11 @@
 // functions/index.js'teki releaseFcmTokenFromOtherUsers'ı emülatörde dener:
 // bir cihazın jetonu bir hesabın kaydına yazılınca aynı jeton diğer
 // hesapların kaydından silinir. `npm test` emülatörü açar ve bunu çalıştırır.
+import {createRequire} from 'node:module';
 import admin from 'firebase-admin';
+
+const require = createRequire(import.meta.url);
+const fcmTokens = require('../../functions/fcm_tokens.js');
 
 const PROJECT = 'demo-ngy';
 
@@ -128,6 +132,45 @@ await sleep(3000);
 check('T16 Nilay\'ın listesinden cihaz çıkınca başka kayda dokunulmaz',
     tokenOf(await userRef('u7').get()) === 'n-tablet' &&
     tokenOf(await userRef('u3').get()) === 'baska-cihaz');
+
+const mutedOf = (snap) =>
+  (snap.exists ? snap.get('chatMutedFcmTokens') : undefined);
+const nilayDevices = {
+  fcmToken: 'n-mac', fcmTokens: ['n-tel', 'n-mac'],
+  chatMutedFcmTokens: ['n-mac'],
+};
+check('T17 sohbet bildirimi kapatılan cihaza gitmez, diğer cihaza gider',
+    sameList(fcmTokens.chatTokensOf(nilayDevices), ['n-tel']),
+    JSON.stringify(fcmTokens.chatTokensOf(nilayDevices)));
+check('T18 duyuru bildirimi sohbeti kapatılan cihaza da gider',
+    sameList(fcmTokens.tokensOf(nilayDevices), ['n-mac', 'n-tel']),
+    JSON.stringify(fcmTokens.tokensOf(nilayDevices)));
+check('T19 kapatılan cihaz yoksa sohbet bildirimi her cihaza gider',
+    sameList(fcmTokens.chatTokensOf({fcmToken: 'a', fcmTokens: ['a', 'b']}),
+        ['a', 'b']) &&
+    sameList(fcmTokens.chatTokensOf(null), []));
+
+await userRef('n').set({
+  name: 'Nilay', fcmToken: 'n-mac', fcmTokens: ['n-tel', 'n-mac'],
+  chatMutedFcmTokens: ['n-mac', 'n-ipad'],
+});
+await sleep(3000);
+await userRef('u8').set({name: 'H', fcmToken: 'n-mac'});
+snap = await waitUser('n', (s) => sameList(mutedOf(s), ['n-ipad']));
+check('T20 sohbeti kapatılmış cihaza giren hesap jetonu bu listeden de alır',
+    sameList(mutedOf(snap), ['n-ipad']), JSON.stringify(snap.data()));
+check('T21 Nilay\'ın diğer cihazı kalır',
+    sameList(listOf(snap), ['n-tel']) && tokenOf(snap) === undefined,
+    JSON.stringify(snap.data()));
+
+await userRef('n').update({chatMutedFcmTokens: FV.arrayUnion('n-tel')});
+await sleep(3000);
+snap = await userRef('n').get();
+check('T22 cihazda sohbeti kapatmak jetonlara ve başka kayda dokunmaz',
+    sameList(mutedOf(snap), ['n-ipad', 'n-tel']) &&
+    sameList(listOf(snap), ['n-tel']) &&
+    tokenOf(await userRef('u8').get()) === 'n-mac',
+    JSON.stringify(snap.data()));
 
 if (failures > 0) {
   console.error(`\n${failures} beklenti karşılanmadı`);

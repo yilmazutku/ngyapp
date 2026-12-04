@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:ngy_app/services/meal_reminder_service.dart';
 import '../providers/login_manager.dart';
 import '../providers/user_provider.dart';
+import '../services/fcm_service.dart';
 import '../utils/dialog_utils.dart';
 import '../widgets/app_bar_with_back.dart';
 
@@ -18,6 +19,22 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
+  static const String _chatNotificationsTitle =
+      'Sohbet Bildirimleri (Bu Cihaz)';
+  static const String _chatNotificationsSubtitle =
+      'Yeni mesajlar ve ifadeler için bu cihazda bildirim al. Kapatınca '
+      'mesajlar sohbete yine gelir; yalnızca bu cihaza bildirim gelmez.';
+  static const String _chatNotificationsOffMessage =
+      'Bu cihazda sohbet bildirimleri kapatıldı. Mesajlar sohbete gelmeye '
+      'devam eder; diğer cihazlarınızın bildirimleri değişmez.';
+  static const String _chatNotificationsOnMessage =
+      'Bu cihazda sohbet bildirimleri açıldı.';
+  static const String _chatNotificationsPendingNote =
+      '\n\nAyar bu cihaza kaydedildi ancak sunucuya henüz iletilemedi; '
+      'internet bağlantısı gelince geçerli olacak.';
+  static const String _chatNotificationsErrorMessage =
+      'Ayar kaydedilemedi. Lütfen tekrar deneyiniz.';
+
   final _nameController = TextEditingController();
   final _surnameController = TextEditingController();
   final _ageController = TextEditingController();
@@ -25,6 +42,7 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _isResettingPassword = false;
   bool _mealNotificationsEnabled = true;
   bool _announcementNotificationsEnabled = true; // Default to true
+  bool? _chatNotificationsEnabled;
   DateTime? _createDate;
 
   String _formatTimestamp(Timestamp timestamp) {
@@ -61,9 +79,56 @@ class _ProfilePageState extends State<ProfilePage> {
       }
     } catch (e) {
     }
+    final bool? chatNotificationsEnabled =
+        await _loadChatNotificationsEnabled();
+    if (!mounted) return;
     setState(() {
+      _chatNotificationsEnabled = chatNotificationsEnabled;
       _isLoading = false;
     });
+  }
+
+  Future<bool?> _loadChatNotificationsEnabled() async {
+    if (!FcmService.isSupported || !FcmService.isAdmin(widget.userId)) {
+      return null;
+    }
+    try {
+      return !await FcmService().isChatNotificationsMuted();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  Future<void> _setChatNotificationsEnabled(bool enabled) async {
+    LoadingDialog? loading;
+    if (mounted) {
+      loading = DialogUtils.openLoading(context, message: 'Kaydediliyor...');
+    }
+    try {
+      final bool applied =
+          await FcmService().setChatNotificationsMuted(!enabled);
+      loading?.close();
+      if (!mounted) return;
+      setState(() => _chatNotificationsEnabled = enabled);
+      await DialogUtils.openInfo(
+        context,
+        title: _chatNotificationsTitle,
+        message: (enabled
+                ? _chatNotificationsOnMessage
+                : _chatNotificationsOffMessage) +
+            (applied ? '' : _chatNotificationsPendingNote),
+      );
+    } catch (e) {
+      loading?.close();
+      if (!mounted) return;
+      await DialogUtils.openError(
+        context,
+        title: 'Hata',
+        message: _chatNotificationsErrorMessage,
+      );
+    } finally {
+      loading?.close();
+    }
   }
 
   Future<void> _saveUserData() async {
@@ -236,6 +301,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final buttonWidth = MediaQuery.of(context).size.width * 0.33;
+    final bool? chatNotificationsEnabled = _chatNotificationsEnabled;
 
     return Scaffold(
       appBar: AppBarWithBack(
@@ -358,6 +424,15 @@ class _ProfilePageState extends State<ProfilePage> {
                       }
                     },
                   ),
+                  if (chatNotificationsEnabled != null) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      title: const Text(_chatNotificationsTitle),
+                      subtitle: const Text(_chatNotificationsSubtitle),
+                      value: chatNotificationsEnabled,
+                      onChanged: _setChatNotificationsEnabled,
+                    ),
+                  ],
                   const SizedBox(height: 24),
                   Column(
                     children: [
