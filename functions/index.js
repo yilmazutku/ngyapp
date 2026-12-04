@@ -1,10 +1,10 @@
 const crypto = require('crypto');
 const admin = require('firebase-admin');
-const {FieldValue} = require('firebase-admin/firestore');
 const logger = require('firebase-functions/logger');
 const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} =
 require('firebase-functions/v2/firestore');
 const {onCall, HttpsError} = require('firebase-functions/v2/https');
+const {tokensOf, chatTokensOf, tokenRemovalUpdate} = require('./fcm_tokens');
 
 admin.initializeApp();
 
@@ -50,42 +50,6 @@ const INVALID_TOKEN_CODES = new Set([
 ]);
 
 /**
- * The notification tokens of a user document, each once.
- * @param {object|undefined|null} data The user document's data.
- * @return {string[]} fcmToken and every entry of fcmTokens.
- */
-function tokensOf(data) {
-  const tokens = new Set();
-  if (data && typeof data.fcmToken === 'string' && data.fcmToken) {
-    tokens.add(data.fcmToken);
-  }
-  if (data && Array.isArray(data.fcmTokens)) {
-    for (const token of data.fcmTokens) {
-      if (typeof token === 'string' && token) tokens.add(token);
-    }
-  }
-  return [...tokens];
-}
-
-/**
- * The update that removes [tokens] from a user document, or null when the
- * document holds none of them.
- * @param {object|undefined|null} data The user document's data.
- * @param {string[]} tokens Tokens to remove.
- * @return {object|null} Fields for update().
- */
-function tokenRemovalUpdate(data, tokens) {
-  if (!data) return null;
-  const update = {};
-  if (tokens.includes(data.fcmToken)) update.fcmToken = FieldValue.delete();
-  if (Array.isArray(data.fcmTokens) &&
-      data.fcmTokens.some((token) => tokens.includes(token))) {
-    update.fcmTokens = FieldValue.arrayRemove(...tokens);
-  }
-  return Object.keys(update).length > 0 ? update : null;
-}
-
-/**
  * Removes [tokens] from users/{uid}. The document is read again in a
  * transaction, so a token written meanwhile stays.
  * @param {string} uid The user.
@@ -105,17 +69,18 @@ async function removeUserTokens(uid, tokens) {
 }
 
 /**
- * The tokens of [uids] for one multicast.
+ * The chat notification tokens of [uids] for one multicast (see
+ * chatTokensOf).
  * @param {Iterable<string>} uids Users to notify.
  * @return {Promise<{tokens: string[], owners: string[]}>} owners[i] holds
  *     tokens[i].
  */
-async function collectTokens(uids) {
+async function collectChatTokens(uids) {
   const tokens = [];
   const owners = [];
   for (const uid of uids) {
     const doc = await admin.firestore().collection('users').doc(uid).get();
-    for (const token of tokensOf(doc.exists ? doc.data() : null)) {
+    for (const token of chatTokensOf(doc.exists ? doc.data() : null)) {
       if (tokens.includes(token)) continue;
       tokens.push(token);
       owners.push(uid);
@@ -357,8 +322,8 @@ exports.notifyUserOnAdminMessage = onDocumentCreated(
       // Don't notify the office
       if (CHAT_OFFICE_UIDS.has(chatId)) return;
 
-      // Every device of the user (see tokensOf).
-      const {tokens, owners} = await collectTokens([chatId]);
+      // Every device of the user but the muted ones (see chatTokensOf).
+      const {tokens, owners} = await collectChatTokens([chatId]);
       if (tokens.length === 0) return;
 
       let body = CHAT_DEFAULT_BODY;
@@ -411,8 +376,9 @@ exports.notifyAdminsOnUserMessage = onDocumentCreated(
       // Only notify admins when USER sends (so skip admin->user messages)
       if (isOfficeSide(senderId, userChatId)) return;
 
-      // Every device of every office admin (see tokensOf).
-      const {tokens, owners} = await collectTokens(CHAT_OFFICE_UIDS);
+      // Every device of every office admin but the muted ones (see
+      // chatTokensOf).
+      const {tokens, owners} = await collectChatTokens(CHAT_OFFICE_UIDS);
       if (tokens.length === 0) return;
 
       // Notification body
@@ -638,8 +604,8 @@ exports.notifyUserOnAdminReaction = onDocumentUpdated(
         return;
       }
 
-      // Every device of the user (see tokensOf).
-      const {tokens, owners} = await collectTokens([chatId]);
+      // Every device of the user but the muted ones (see chatTokensOf).
+      const {tokens, owners} = await collectChatTokens([chatId]);
       if (tokens.length === 0) return;
 
       const title = CHAT_ADMIN_TO_USER_TITLE;
@@ -715,8 +681,9 @@ exports.notifyAdminsOnUserReaction = onDocumentUpdated(
         return;
       }
 
-      // Every device of every office admin (see tokensOf).
-      const {tokens, owners} = await collectTokens(CHAT_OFFICE_UIDS);
+      // Every device of every office admin but the muted ones (see
+      // chatTokensOf).
+      const {tokens, owners} = await collectChatTokens(CHAT_OFFICE_UIDS);
       if (tokens.length === 0) return;
 
       // Try to get the reacting user's name for a better notification title
