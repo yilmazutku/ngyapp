@@ -47,6 +47,8 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
     Shadow(color: Color(0x8A000000), blurRadius: 3),
   ];
   static const Duration _fadeDuration = Duration(milliseconds: 120);
+  static const Key _arrowKey = ValueKey<bool>(true);
+  static const Key _noArrowKey = ValueKey<bool>(false);
 
   // Mac'teki iOS uygulamasında üzerine gelme ve her tıklama ayrı aygıttan
   // gelir; tıklayan aygıtın çıkışı oku gizlemesin.
@@ -93,7 +95,9 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
             right: 0,
             child: AnimatedSwitcher(
               duration: _fadeDuration,
-              child: _visible ? _buildArrow() : const SizedBox.shrink(),
+              child: _visible
+                  ? _buildArrow()
+                  : const SizedBox.shrink(key: _noArrowKey),
             ),
           ),
         ],
@@ -105,6 +109,7 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
     final bool onMedia = widget._onMedia;
     final Color shade = widget.background;
     return Semantics(
+      key: _arrowKey,
       button: true,
       label: kMessageMenuLabel,
       child: MouseRegion(

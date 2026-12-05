@@ -7,13 +7,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:ngy_app/models/meal_model.dart';
 import 'package:ngy_app/pages/chat_page_new.dart';
 import 'package:ngy_app/providers/chat_manager_new.dart';
+import 'package:ngy_app/providers/meal_state_and_upload_manager.dart';
 import 'package:ngy_app/services/ios_app_on_mac.dart';
 import 'package:ngy_app/services/meal_photo_loader.dart';
 import 'package:ngy_app/widgets/chat/chat_bubble_style.dart';
 import 'package:ngy_app/widgets/chat/message_actions_sheet.dart';
 import 'package:ngy_app/widgets/chat/message_menu_arrow.dart';
+import 'package:ngy_app/widgets/full_screen_image_page.dart';
 import 'package:ngy_app/widgets/meal_thumbnail_image.dart';
 import 'package:ngy_app/widgets/reaction_badge.dart';
 import 'package:provider/provider.dart';
@@ -29,38 +32,59 @@ const String _singlePhotoId = 'p9';
 final String _officeUid = ChatManager.chatOfficeIds.first;
 final DateTime _start = DateTime.now().subtract(const Duration(hours: 2));
 
+class _RecordingMealManager extends MealManager {
+  final List<String> deleted = <String>[];
+
+  @override
+  Future<void> deleteChatMealPhoto({
+    required String userId,
+    required String imageUrl,
+    Meals? fallbackMeal,
+    DateTime? fallbackDate,
+  }) async {
+    deleted.add(imageUrl);
+  }
+}
+
+Future<void> _addMessage(
+  FakeFirebaseFirestore db,
+  String id, {
+  required int minute,
+  required String senderId,
+  String? text,
+  bool photo = false,
+  Map<String, dynamic>? replyTo,
+}) {
+  final Timestamp at =
+      Timestamp.fromDate(_start.add(Duration(minutes: minute)));
+  return db
+      .collection('chats')
+      .doc(_clientUid)
+      .collection('messages')
+      .doc(id)
+      .set({
+    'chatId': _clientUid,
+    'senderId': senderId,
+    if (text != null) 'text': text,
+    if (photo) 'imageUrl': 'https://x/$id.jpg',
+    if (photo) 'thumbUrl': 'https://x/${id}_thumb.jpg',
+    if (replyTo != null) 'replyTo': replyTo,
+    'createdAt': at,
+    'clientCreatedAt': at,
+  });
+}
+
 Future<void> _seed(FakeFirebaseFirestore db) async {
-  final CollectionReference<Map<String, dynamic>> messages =
-      db.collection('chats').doc(_clientUid).collection('messages');
-
-  Future<void> add(
-    String id,
-    int minute, {
-    required String senderId,
-    required String text,
-    bool photo = false,
-  }) {
-    final Timestamp at =
-        Timestamp.fromDate(_start.add(Duration(minutes: minute)));
-    return messages.doc(id).set({
-      'chatId': _clientUid,
-      'senderId': senderId,
-      'text': text,
-      if (photo) 'imageUrl': 'https://x/$id.jpg',
-      if (photo) 'thumbUrl': 'https://x/${id}_thumb.jpg',
-      'createdAt': at,
-      'clientCreatedAt': at,
-    });
-  }
-
-  await add('o1', 0, senderId: _officeUid, text: _officeText);
-  await add('c1', 1, senderId: _clientUid, text: _clientText);
+  await _addMessage(db, 'o1',
+      minute: 0, senderId: _officeUid, text: _officeText);
+  await _addMessage(db, 'c1',
+      minute: 1, senderId: _clientUid, text: _clientText);
   for (int i = 0; i < _albumIds.length; i++) {
-    await add(_albumIds[i], 10 + i,
-        senderId: _clientUid, text: 'Öğün: Öğle', photo: true);
+    await _addMessage(db, _albumIds[i],
+        minute: 10 + i, senderId: _clientUid, text: 'Öğün: Öğle', photo: true);
   }
-  await add(_singlePhotoId, 30,
-      senderId: _clientUid, text: 'Öğün: Akşam', photo: true);
+  await _addMessage(db, _singlePhotoId,
+      minute: 30, senderId: _clientUid, text: 'Öğün: Akşam', photo: true);
 }
 
 void main() {
@@ -87,6 +111,7 @@ void main() {
     WidgetTester tester, {
     required String viewerUid,
     bool onMac = false,
+    MealManager? mealManager,
   }) async {
     tester.view.physicalSize = const Size(1000, 2000);
     tester.view.devicePixelRatio = 1;
@@ -105,8 +130,13 @@ void main() {
     addTearDown(chat.dispose);
 
     final bool office = viewerUid != _clientUid;
-    await tester.pumpWidget(ChangeNotifierProvider<ChatManager>.value(
-      value: chat,
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<ChatManager>.value(value: chat),
+        ChangeNotifierProvider<MealManager>.value(
+          value: mealManager ?? _RecordingMealManager(),
+        ),
+      ],
       child: MaterialApp(
         home: ChatPage(
           overrideChatId: office ? _clientUid : null,
@@ -475,7 +505,6 @@ void main() {
       await settle(tester);
       expect(anyPopupItem, findsNothing);
       expect(find.text(_officeText), findsNWidgets(2));
-      expect(menuArrow, findsOneWidget);
     }, variant: ios);
 
     testWidgets('mesaja ayrı bir tıklama, fare üzerindeyken oku gizlemez',
@@ -554,21 +583,8 @@ void main() {
       expect(mealArrow.background, ChatBubbleStyle.other.background);
       expect(mealArrow.iconColor, ChatBubbleStyle.other.secondaryText);
 
-      final Timestamp at = Timestamp.fromDate(
-          _start.add(const Duration(minutes: 40)));
-      await tester.runAsync(() => db
-              .collection('chats')
-              .doc(_clientUid)
-              .collection('messages')
-              .doc('g1')
-              .set({
-            'chatId': _clientUid,
-            'senderId': _clientUid,
-            'imageUrl': 'https://x/g1.jpg',
-            'thumbUrl': 'https://x/g1_thumb.jpg',
-            'createdAt': at,
-            'clientCreatedAt': at,
-          }));
+      await tester.runAsync(() => _addMessage(db, 'g1',
+          minute: 40, senderId: _clientUid, photo: true));
       await settle(tester);
 
       final Finder legacyArrow = arrowAround(thumbnailOf('g1'));
@@ -577,6 +593,179 @@ void main() {
       await hoverOver(tester, thumbnailOf('g1'));
       expect(tester.getRect(menuArrow).topRight,
           tester.getRect(legacyArrow).topRight);
+    }, variant: ios);
+
+    testWidgets('danışan kendi öğün fotoğrafının okundan "Fotoğrafı Sil"i '
+        'seçince onay sorulur; vazgeçerse silinmez, onaylarsa silinir',
+        (tester) async {
+      final _RecordingMealManager meals = _RecordingMealManager();
+      await pumpChat(tester,
+          viewerUid: _clientUid, onMac: true, mealManager: meals);
+      final String deleteLabel = MessageAction.deletePhoto.label;
+
+      final TestGesture mouse =
+          await hoverOver(tester, thumbnailOf(_singlePhotoId));
+      await macClick(tester, mouse, menuArrow);
+      expect(popupLabels(tester), <String>['Yanıtla', deleteLabel]);
+
+      await tester.tap(popupItem(deleteLabel));
+      await settle(tester);
+      expect(anyPopupItem, findsNothing);
+      expect(find.byType(FullScreenImagePage), findsNothing);
+      expect(find.widgetWithText(AlertDialog, deleteLabel), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+      await settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(meals.deleted, isEmpty);
+
+      await macClick(tester, mouse, menuArrow);
+      await tester.tap(popupItem(deleteLabel));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Sil').last);
+      await settle(tester);
+      expect(meals.deleted, <String>['https://x/$_singlePhotoId.jpg']);
+      expect(find.text('Fotoğraf silindi.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: ios);
+
+    testWidgets('fotoğrafın okuna tıklamak fotoğrafı açmaz; menü Esc ile '
+        'kapanır, ok fare üstündeyken kalır; fotoğrafa tıklamak açar',
+        (tester) async {
+      await pumpChat(tester, viewerUid: _officeUid, onMac: true);
+      final TestGesture mouse = await hoverOver(tester, thumbnailOf('p1'));
+
+      await macClick(tester, mouse, menuArrow);
+      expect(anyPopupItem, findsWidgets);
+      expect(find.byType(FullScreenImagePage), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(anyPopupItem, findsNothing);
+      expect(find.byType(FullScreenImagePage), findsNothing);
+      expect(menuArrow, findsOneWidget);
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(arrowAround(thumbnailOf('p1'))).topRight);
+
+      await macClick(tester, mouse, thumbnailOf('p1'));
+      expect(anyPopupItem, findsNothing);
+      expect(find.byType(FullScreenImagePage), findsOneWidget);
+    }, variant: ios);
+
+    testWidgets('menü açıkken başka bir fotoğrafa tıklamak yalnızca menüyü '
+        'kapatır', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _officeUid, onMac: true);
+      final TestGesture mouse = await hoverOver(tester, thumbnailOf('p1'));
+      await macClick(tester, mouse, menuArrow);
+      expect(anyPopupItem, findsWidgets);
+
+      await macClick(tester, mouse, thumbnailOf('p3'));
+      expect(anyPopupItem, findsNothing);
+      expect(find.byType(FullScreenImagePage), findsNothing);
+      expect(find.byType(BottomSheet), findsNothing);
+      for (final String id in _albumIds) {
+        expect(await reactionsOf(tester, db, id), isEmpty, reason: id);
+      }
+
+      await macClick(tester, mouse, menuArrow);
+      expect(anyPopupItem, findsWidgets);
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(arrowAround(thumbnailOf('p3'))).topRight);
+    }, variant: ios);
+
+    testWidgets('altta yer yoksa menü okun üstünde açılır ve ekrana sığar',
+        (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+      const String latest = 'Akşam yürüyüşü de yapalım';
+      await tester.runAsync(() => _addMessage(db, 'n1',
+          minute: 50, senderId: _officeUid, text: latest));
+      await settle(tester);
+
+      final TestGesture mouse = await hoverOver(tester, find.text(latest));
+      final Rect arrow = tester.getRect(menuArrow);
+      final double screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      await macClick(tester, mouse, menuArrow);
+      final List<Rect> items = <Rect>[
+        for (final String label in popupLabels(tester))
+          tester.getRect(popupItem(label)),
+      ];
+      final double menuHeight = items.last.bottom - items.first.top;
+      expect(arrow.bottom + menuHeight, greaterThan(screenHeight - 8));
+      expect(items.last.bottom, lessThanOrEqualTo(arrow.top));
+      expect(items.first.top, greaterThanOrEqualTo(0));
+
+      await tester.tap(popupItem('Yanıtla'));
+      await settle(tester);
+      expect(find.text(latest), findsNWidgets(2));
+    }, variant: ios);
+
+    testWidgets('menü açıkken mesaj silinirse seçim bir şey yapmaz, hata '
+        'olmaz', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+      const String doomed = 'Bu mesaj silinecek';
+      await tester.runAsync(() => _addMessage(db, 'n2',
+          minute: 50, senderId: _officeUid, text: doomed));
+      await settle(tester);
+
+      final TestGesture mouse = await hoverOver(tester, find.text(doomed));
+      await macClick(tester, mouse, menuArrow);
+      expect(anyPopupItem, findsWidgets);
+
+      await tester.runAsync(() => db
+          .collection('chats')
+          .doc(_clientUid)
+          .collection('messages')
+          .doc('n2')
+          .delete());
+      await settle(tester);
+      expect(find.text(doomed), findsNothing);
+      expect(anyPopupItem, findsWidgets);
+
+      await tester.tap(popupItem('Yanıtla'));
+      await settle(tester);
+      expect(anyPopupItem, findsNothing);
+      expect(find.text(doomed), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, variant: ios);
+
+    testWidgets('yanıt alıntılı baloncukta ok, fotoğraflı eski mesajda da '
+        'baloncuk renginde ve baloncuğun köşesinde', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _officeUid, onMac: true);
+      final Map<String, dynamic> quote = <String, dynamic>{
+        'messageId': 'o1',
+        'senderId': _officeUid,
+        'text': _officeText,
+      };
+      const String answer = 'Peki, deneyeceğim';
+      await tester.runAsync(() async {
+        await _addMessage(db, 'r1',
+            minute: 41, senderId: _clientUid, text: answer, replyTo: quote);
+        await _addMessage(db, 'r2',
+            minute: 42, senderId: _clientUid, photo: true, replyTo: quote);
+      });
+      await settle(tester);
+
+      final Finder textArrow = arrowAround(find.text(answer));
+      final Finder photoArrow = arrowAround(thumbnailOf('r2'));
+      for (final Finder around in <Finder>[textArrow, photoArrow]) {
+        final MessageMenuArrow widget = tester.widget<MessageMenuArrow>(around);
+        expect(widget.background, ChatBubbleStyle.other.background);
+        expect(widget.iconColor, ChatBubbleStyle.other.secondaryText);
+      }
+
+      final TestGesture mouse = await hoverOver(tester, find.text(answer));
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(textArrow).topRight);
+      await mouse.moveTo(tester.getCenter(thumbnailOf('r2')));
+      await settle(tester);
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(photoArrow).topRight);
+      expect(find.descendant(of: photoArrow, matching: find.text(_officeText)),
+          findsOneWidget);
     }, variant: ios);
   });
 
@@ -611,6 +800,42 @@ void main() {
     expect(await reactionsOf(tester, db, 'p2'),
         <String, String>{_officeUid: '🙏'});
     expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('masaüstünde oktan "Yanıtla" yanıt şeridine alır, "Mesajı '
+      'Kopyala" panoya yazar', (tester) async {
+    final List<String?> clipboard = <String?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (MethodCall call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text'] as String?);
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await pumpChat(tester, viewerUid: _officeUid);
+    final TestGesture mouse = await hoverOver(tester, find.text(_clientText));
+    await desktopClick(tester, mouse, menuArrow);
+    await tester.tap(popupItem('Mesajı Kopyala'));
+    await settle(tester);
+    expect(clipboard, <String?>[_clientText]);
+
+    await desktopClick(tester, mouse, menuArrow);
+    await tester.tap(popupItem('Yanıtla'));
+    await settle(tester);
+    expect(find.text(_clientText), findsNWidgets(2));
+
+    await mouse.moveTo(Offset.zero);
+    await settle(tester);
+    expect(menuArrow, findsNothing);
+    await mouse.moveTo(tester.getCenter(find.text(_officeText)));
+    await settle(tester);
+    expect(tester.getRect(menuArrow).topRight,
+        tester.getRect(arrowAround(find.text(_officeText))).topRight);
   }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('iPhone, iPad ve Android\'de fare gelince de ok çıkmaz',
