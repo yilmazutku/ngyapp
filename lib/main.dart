@@ -55,6 +55,7 @@ import 'providers/admin_notifications_provider.dart';
 import 'providers/app_update_provider.dart';
 import 'providers/appointment_manager.dart';
 import 'providers/blood_test_provider.dart';
+import 'providers/chat_notification_settings_provider.dart';
 import 'providers/customer_summary_provider.dart';
 import 'providers/daily_data_provider.dart';
 import 'providers/event_provider.dart';
@@ -199,6 +200,8 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AppUpdateProvider()),
         ChangeNotifierProvider(create: (_) => MealPhotoNotificationsProvider()),
         ChangeNotifierProvider(create: (_) => PhotoUploadSettingsProvider()),
+        ChangeNotifierProvider(
+            create: (_) => ChatNotificationSettingsProvider()),
         ChangeNotifierProvider(
           create: (ctx) => BloodTestProvider(
             notifications: ctx.read<AdminNotificationsProvider>(),

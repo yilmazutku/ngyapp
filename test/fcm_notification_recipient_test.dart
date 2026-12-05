@@ -59,4 +59,32 @@ void main() {
       expect(FcmService.isMeantFor(news, admin), isTrue);
     });
   });
+
+  group('uygulama açıkken bant, sohbet bildirimleri bu cihazda kapalıysa', () {
+    test('danışan mesajı ve ifadesinin bandı gösterilmez', () {
+      expect(
+          FcmService.hidesInAppBanner('chat_admin', chatMuted: true), isTrue);
+      expect(
+          FcmService.hidesInAppBanner('chat_admin', chatMuted: false), isFalse);
+    });
+
+    test('ofisin mesajının bandı (danışan gibi yazışan admin) gösterilmez', () {
+      expect(FcmService.hidesInAppBanner('chat', chatMuted: true), isTrue);
+      expect(FcmService.hidesInAppBanner('chat', chatMuted: false), isFalse);
+    });
+
+    test('sistem bildirimlerinin bandı etkilenmez', () {
+      expect(
+          FcmService.hidesInAppBanner(FcmService.adminSystemType,
+              chatMuted: true),
+          isFalse);
+    });
+
+    test('duyuru bandı yalnızca kendi ayarına bağlıdır', () {
+      expect(FcmService.hidesInAppBanner('news', chatMuted: true),
+          !FcmService.showInAppAnnouncementNotifications);
+      expect(FcmService.hidesInAppBanner('news', chatMuted: false),
+          !FcmService.showInAppAnnouncementNotifications);
+    });
+  });
 }

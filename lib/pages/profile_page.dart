@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:ngy_app/services/meal_reminder_service.dart';
+import '../providers/chat_notification_settings_provider.dart';
 import '../providers/login_manager.dart';
 import '../providers/user_provider.dart';
-import '../services/fcm_service.dart';
 import '../utils/dialog_utils.dart';
 import '../widgets/app_bar_with_back.dart';
 
@@ -43,6 +43,7 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _mealNotificationsEnabled = true;
   bool _announcementNotificationsEnabled = true; // Default to true
   bool? _chatNotificationsEnabled;
+  late final ChatNotificationSettingsProvider _chatSettings;
   DateTime? _createDate;
 
   String _formatTimestamp(Timestamp timestamp) {
@@ -53,6 +54,8 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void initState() {
     super.initState();
+    _chatSettings = Provider.of<ChatNotificationSettingsProvider>(context,
+        listen: false);
     _loadUserData();
   }
 
@@ -89,11 +92,9 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<bool?> _loadChatNotificationsEnabled() async {
-    if (!FcmService.isSupported || !FcmService.isAdmin(widget.userId)) {
-      return null;
-    }
+    if (!_chatSettings.canMuteOnThisDevice(widget.userId)) return null;
     try {
-      return !await FcmService().isChatNotificationsMuted();
+      return !await _chatSettings.isMutedOnThisDevice();
     } catch (e) {
       return null;
     }
@@ -105,8 +106,7 @@ class _ProfilePageState extends State<ProfilePage> {
       loading = DialogUtils.openLoading(context, message: 'Kaydediliyor...');
     }
     try {
-      final bool applied =
-          await FcmService().setChatNotificationsMuted(!enabled);
+      final bool applied = await _chatSettings.setMutedOnThisDevice(!enabled);
       loading?.close();
       if (!mounted) return;
       setState(() => _chatNotificationsEnabled = enabled);

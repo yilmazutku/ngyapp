@@ -252,6 +252,25 @@ async function run(rulesFile) {
     await db(ADMIN2).collection('users').doc('u1').collection('subscriptions').doc('s1').update({ meetingsCompleted: FV.increment(1) });
   });
 
+  await seed(async (f) => {
+    await f.collection('users').doc(ADMIN).set({ name: 'Nilay', fcmToken: 'n-tel', fcmTokens: ['n-tel', 'n-mac'] });
+    await f.collection('users').doc(ADMIN2).set({ name: 'Admin', fcmToken: 'a-tel' });
+  });
+  const own = (uid) => db(uid).collection('users').doc(uid);
+  await check('N1 admin mutes chat notifications on this device (ChatNotificationSettingsProvider)', true, () => own(ADMIN).update({ chatMutedFcmTokens: FV.arrayUnion('n-mac') }));
+  await check('N2 admin unmutes this device', true, () => own(ADMIN).update({ chatMutedFcmTokens: FV.arrayRemove('n-mac') }));
+  await check('N3 second admin mutes own device', true, () => own(ADMIN2).update({ chatMutedFcmTokens: FV.arrayUnion('a-tel') }));
+  await check('N4 admin token save with muted list (FcmService.tokenSaveUpdate)', true, () => own(ADMIN).update({ fcmToken: 'n-ipad', fcmTokens: FV.arrayUnion('n-ipad'), chatMutedFcmTokens: FV.arrayUnion('n-ipad') }));
+  await check('N5 admin logout removes token and muted entry in transaction (FcmService.tokenRemovalUpdate)', true, () => { const d = db(ADMIN); return d.runTransaction(async (tx) => {
+    const ref = d.collection('users').doc(ADMIN); await tx.get(ref);
+    tx.update(ref, { fcmToken: FV.delete(), fcmTokens: FV.arrayRemove('n-ipad'), chatMutedFcmTokens: FV.arrayRemove('n-ipad') });
+  }); });
+  await check('N6 customer writes muted list to own user doc', false, () => u1().update({ chatMutedFcmTokens: FV.arrayUnion('tok') }));
+  await check('N7 customer writes muted list together with token', false, () => u1().update({ fcmToken: 'tok3', chatMutedFcmTokens: FV.arrayUnion('tok3') }));
+  await check('N7b customer token save without muted list still allowed', true, () => u1().update({ fcmToken: 'tok3' }));
+  await check('N8 customer writes admin muted list', false, () => db('u1').collection('users').doc(ADMIN).update({ chatMutedFcmTokens: FV.arrayUnion('x') }));
+  await check('N9 customer reads admin user doc (device tokens)', false, () => db('u1').collection('users').doc(ADMIN).get());
+
   await seed((f) => f.collection('adminNotifications').doc('n1').set({ type: 'bloodTestReminder', fireAt: TS.now(), userId: 'u1', userName: 'Ayşe', readBy: {} }));
   await check('M1 admin lists admin notifications', true, () => db(ADMIN).collection('adminNotifications').orderBy('fireAt', 'desc').limit(200).get());
   await check('M2 admin creates reminder', true, () => db(ADMIN2).collection('adminNotifications').doc('n2').set({ type: 'bloodTestReminder', fireAt: TS.now(), userId: 'u1', readBy: {} }));
