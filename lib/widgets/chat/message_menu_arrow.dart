@@ -47,24 +47,32 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
     Shadow(color: Color(0x8A000000), blurRadius: 3),
   ];
   static const Duration _fadeDuration = Duration(milliseconds: 120);
-  static const Key _arrowKey = ValueKey<bool>(true);
-  static const Key _noArrowKey = ValueKey<bool>(false);
 
   // Mac'teki iOS uygulamasında üzerine gelme ve her tıklama ayrı aygıttan
   // gelir; tıklayan aygıtın çıkışı oku gizlemesin.
   final Set<int> _hoveringDevices = <int>{};
   bool _menuOpen = false;
+  bool _arrowInTree = false;
 
   bool get _visible => _menuOpen || _hoveringDevices.isNotEmpty;
 
-  void _onEnter(PointerEnterEvent event) {
+  void _update(VoidCallback change) {
     if (!mounted) return;
-    setState(() => _hoveringDevices.add(event.device));
+    setState(() {
+      change();
+      if (_visible) _arrowInTree = true;
+    });
   }
 
-  void _onExit(PointerExitEvent event) {
-    if (!mounted) return;
-    setState(() => _hoveringDevices.remove(event.device));
+  void _onEnter(PointerEnterEvent event) =>
+      _update(() => _hoveringDevices.add(event.device));
+
+  void _onExit(PointerExitEvent event) =>
+      _update(() => _hoveringDevices.remove(event.device));
+
+  void _onFadeEnd() {
+    if (!mounted || _visible) return;
+    setState(() => _arrowInTree = false);
   }
 
   Future<void> _open(BuildContext arrowContext) async {
@@ -73,11 +81,11 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
     if (box is! RenderBox || !box.hasSize) return;
     final Offset topLeft = box.localToGlobal(Offset.zero);
 
-    setState(() => _menuOpen = true);
+    _update(() => _menuOpen = true);
     try {
       await widget.onOpen(topLeft & box.size);
     } finally {
-      if (mounted) setState(() => _menuOpen = false);
+      _update(() => _menuOpen = false);
     }
   }
 
@@ -93,11 +101,11 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
           Positioned(
             top: 0,
             right: 0,
-            child: AnimatedSwitcher(
+            child: AnimatedOpacity(
+              opacity: _visible ? 1 : 0,
               duration: _fadeDuration,
-              child: _visible
-                  ? _buildArrow()
-                  : const SizedBox.shrink(key: _noArrowKey),
+              onEnd: _onFadeEnd,
+              child: _arrowInTree ? _buildArrow() : const SizedBox.shrink(),
             ),
           ),
         ],
@@ -109,7 +117,6 @@ class _MessageMenuArrowState extends State<MessageMenuArrow> {
     final bool onMedia = widget._onMedia;
     final Color shade = widget.background;
     return Semantics(
-      key: _arrowKey,
       button: true,
       label: kMessageMenuLabel,
       child: MouseRegion(
