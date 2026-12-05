@@ -23,6 +23,7 @@ import 'package:ngy_app/widgets/chat/chat_date_separator.dart';
 import 'package:ngy_app/widgets/chat/chat_input_keys.dart';
 import 'package:ngy_app/widgets/chat/history_edge.dart';
 import 'package:ngy_app/widgets/chat/message_actions_sheet.dart';
+import 'package:ngy_app/widgets/chat/message_menu_arrow.dart';
 import 'package:ngy_app/widgets/chat/message_reply_quote.dart';
 import 'package:ngy_app/widgets/chat/pending_upload_bubble.dart';
 import 'package:ngy_app/widgets/full_screen_image_page.dart';
@@ -43,19 +44,19 @@ import 'package:ngy_app/services/ios_app_on_mac.dart';
 import '../constants/app_constants.dart';
 
 /// Masaüstü platformu mu (Windows, macOS, Linux). Seçilebilir metin yalnızca
-/// burada açılır; sağ tık menüsü ayrıca Mac'teki iOS uygulamasında da açılır
-/// (bkz. [_menuOnRightClick]); dokunmatikte uzun basma davranışları olduğu
-/// gibi kalır. Enter ile gönderme ayrıca iPad'in donanım klavyesinde de
-/// çalışır (bkz. [chatEnterSendsOn]); Mac'teki iOS uygulamasında Return tuş
-/// olarak gelmediği için metin girişinin "gönder" eylemiyle gönderilir (bkz.
-/// [isIosAppOnMac]).
+/// burada açılır; sağ tık menüsü ve mesajın menü oku ayrıca Mac'teki iOS
+/// uygulamasında da vardır (bkz. [_menuByMouse]); dokunmatikte uzun basma
+/// davranışları olduğu gibi kalır. Enter ile gönderme ayrıca iPad'in donanım
+/// klavyesinde de çalışır (bkz. [chatEnterSendsOn]); Mac'teki iOS
+/// uygulamasında Return tuş olarak gelmediği için metin girişinin "gönder"
+/// eylemiyle gönderilir (bkz. [isIosAppOnMac]).
 bool get _isDesktopPlatform => const {
       TargetPlatform.windows,
       TargetPlatform.macOS,
       TargetPlatform.linux,
     }.contains(defaultTargetPlatform);
 
-bool get _menuOnRightClick => messageMenuOnRightClick(
+bool get _menuByMouse => messageMenuByMouse(
       defaultTargetPlatform,
       iosAppOnMac: isIosAppOnMac,
     );
@@ -2248,8 +2249,9 @@ void _applyMessageChoice(
 /// Albüm baloncuğu: aynı öğünün arka arkaya gönderilen fotoğrafları tek
 /// baloncukta, iki sütunlu kare ızgarada (tek kalan son fotoğraf tam
 /// genişlikte). Her fotoğraf kendi mesajıdır: dokununca tam ekranda açılır,
-/// uzun basınca (masaüstünde ve Mac'teki iOS uygulamasında sağ tıklayınca da)
-/// o fotoğrafın menüsü açılır ve ifadesi kendi köşesinde görünür.
+/// uzun basınca (masaüstünde ve Mac'teki iOS uygulamasında sağ tıklayınca ya
+/// da fotoğrafın sağ üstündeki menü okuyla da) o fotoğrafın menüsü açılır ve
+/// ifadesi kendi köşesinde görünür.
 class _AlbumBubble extends StatelessWidget {
   /// Albümdeki fotoğraf mesajları, eskiden yeniye.
   final List<MessageData> messages;
@@ -2283,6 +2285,7 @@ class _AlbumBubble extends StatelessWidget {
   /// Izgaradaki fotoğraflar arası boşluk.
   static const double _gap = 3;
   static const double _padding = 4;
+  static const double _tileRadius = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -2362,38 +2365,50 @@ class _AlbumBubble extends StatelessWidget {
     double height,
   ) {
     final String? thumbUrl = message.thumbUrl;
+    final Widget tile = GestureDetector(
+      onTap: () => onImageTap(message),
+      onLongPress:
+          _isDesktopPlatform ? null : () => _openActionsSheet(context, message),
+      onSecondaryTapDown: _menuByMouse
+          ? (details) => _openMenuAt(
+                context,
+                message,
+                details.globalPosition & Size.zero,
+              )
+          : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(_tileRadius),
+            child: MealThumbnailImage(
+              url: thumbUrl ?? message.imageUrl ?? '',
+              isOriginal: thumbUrl == null,
+            ),
+          ),
+          if (message.reactions.isNotEmpty)
+            Positioned(
+              left: 4,
+              bottom: 0,
+              child: ReactionBadge(
+                reactions: message.reactions,
+                onTap: _ownReactionTap(message, myUid, onOwnReactionTap),
+              ),
+            ),
+        ],
+      ),
+    );
+
     return SizedBox(
       width: width,
       height: height,
-      child: GestureDetector(
-        onTap: () => onImageTap(message),
-        onLongPress:
-            _isDesktopPlatform ? null : () => _openActionsSheet(context, message),
-        onSecondaryTapDown: _menuOnRightClick
-            ? (details) => _openMenuAt(context, message, details.globalPosition)
-            : null,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: MealThumbnailImage(
-                url: thumbUrl ?? message.imageUrl ?? '',
-                isOriginal: thumbUrl == null,
-              ),
-            ),
-            if (message.reactions.isNotEmpty)
-              Positioned(
-                left: 4,
-                bottom: 0,
-                child: ReactionBadge(
-                  reactions: message.reactions,
-                  onTap: _ownReactionTap(message, myUid, onOwnReactionTap),
-                ),
-              ),
-          ],
-        ),
-      ),
+      child: _menuByMouse
+          ? MessageMenuArrow.onMedia(
+              cornerRadius: _tileRadius,
+              onOpen: (anchor) => _openMenuAt(context, message, anchor),
+              child: tile,
+            )
+          : tile,
     );
   }
 
@@ -2417,15 +2432,17 @@ class _AlbumBubble extends StatelessWidget {
     );
   }
 
-  /// Sağ tıklayınca: fotoğrafın menüsü tıklanan noktada.
+  /// Sağ tıklayınca tıklanan noktada, menü okuna tıklayınca okun altında
+  /// (altta yer yoksa üstünde): fotoğrafın menüsü.
   Future<void> _openMenuAt(
     BuildContext context,
     MessageData message,
-    Offset position,
+    Rect anchor,
   ) async {
     final MessageActionChoice? choice = await showMessageMenuAt(
       context,
-      globalPosition: position,
+      globalPosition: anchor.topLeft,
+      anchorSize: anchor.size,
       canReact: canReactTo(message),
       actions: actionsFor(message),
       currentEmoji: message.reactions[myUid],
@@ -2446,7 +2463,10 @@ class _AlbumBubble extends StatelessWidget {
 /// yazar.
 ///
 /// Dokunmatikte uzun basınca mesaj menüsü (ifadeler + işlemler) açılır;
-/// masaüstünde metin seçilebilir ve sağ tık aynı işlemleri sunar.
+/// masaüstünde metin seçilebilir ve sağ tık aynı işlemleri sunar. Masaüstünde
+/// ve Mac'teki iOS uygulamasında fare baloncuğun üzerine gelince sağ üstünde
+/// menü oku belirir; oka tıklanınca aynı işlemler okun altında (altta yer
+/// yoksa üstünde) açılır.
 class _MessageBubble extends StatelessWidget {
   final MessageData message;
   final bool isMe;
@@ -2500,6 +2520,7 @@ class _MessageBubble extends StatelessWidget {
 
   /// Fotoğraflı baloncuğun iç boşluğu.
   static const double _photoPadding = 4;
+  static const double _cornerRadius = 12;
 
   /// Vurgunun açılıp kapanma süresi.
   static const Duration _highlightFadeDuration = Duration(milliseconds: 300);
@@ -2528,7 +2549,7 @@ class _MessageBubble extends StatelessWidget {
           : const EdgeInsets.all(_photoPadding),
       decoration: BoxDecoration(
         color: style.background,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(_cornerRadius),
       ),
       // Metin baloncuğunun genişliği içeriğe göre (kısa mesajın baloncuğu
       // kısa kalır, saat sağ alta oturur); fotoğraflı baloncuk fotoğrafın
@@ -2601,11 +2622,22 @@ class _MessageBubble extends StatelessWidget {
         : GestureDetector(
             behavior: HitTestBehavior.deferToChild,
             onLongPress: () => _openActionsSheet(context),
-            onSecondaryTapDown: _menuOnRightClick
-                ? (details) => _openMenuAt(context, details.globalPosition)
+            onSecondaryTapDown: _menuByMouse
+                ? (details) =>
+                    _openMenuAt(context, details.globalPosition & Size.zero)
                 : null,
             child: content,
           );
+    final Widget bubble = _menuByMouse
+        ? _withMenuArrow(
+            context,
+            style: style,
+            photoOnTop: imageUrl != null &&
+                !isMealPhoto &&
+                (reply == null || replyLabel == null),
+            child: body,
+          )
+        : body;
 
     // Yalnızca vurgu rengi canlandırılır. Hiza canlandırılmaz: gönderen
     // tarafı değişen bir satır (ör. silinip yeniden kurulan) yana kaymaz.
@@ -2624,7 +2656,7 @@ class _MessageBubble extends StatelessWidget {
           crossAxisAlignment: align,
           mainAxisSize: MainAxisSize.min,
           children: [
-            body,
+            bubble,
             // Reactions left on this message (shown to everyone in the chat).
             if (message.reactions.isNotEmpty)
               ReactionBadge(
@@ -2679,10 +2711,34 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  Future<void> _openMenuAt(BuildContext context, Offset position) async {
+  Widget _withMenuArrow(
+    BuildContext context, {
+    required ChatBubbleStyle style,
+    required bool photoOnTop,
+    required Widget child,
+  }) {
+    Future<void> open(Rect anchor) => _openMenuAt(context, anchor);
+    if (photoOnTop) {
+      return MessageMenuArrow.onMedia(
+        cornerRadius: _cornerRadius,
+        onOpen: open,
+        child: child,
+      );
+    }
+    return MessageMenuArrow(
+      background: style.background,
+      iconColor: style.secondaryText,
+      cornerRadius: _cornerRadius,
+      onOpen: open,
+      child: child,
+    );
+  }
+
+  Future<void> _openMenuAt(BuildContext context, Rect anchor) async {
     final MessageActionChoice? choice = await showMessageMenuAt(
       context,
-      globalPosition: position,
+      globalPosition: anchor.topLeft,
+      anchorSize: anchor.size,
       canReact: canReact,
       actions: actions,
       currentEmoji: message.reactions[myUid],

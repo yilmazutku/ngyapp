@@ -11,7 +11,9 @@ import 'package:ngy_app/pages/chat_page_new.dart';
 import 'package:ngy_app/providers/chat_manager_new.dart';
 import 'package:ngy_app/services/ios_app_on_mac.dart';
 import 'package:ngy_app/services/meal_photo_loader.dart';
+import 'package:ngy_app/widgets/chat/chat_bubble_style.dart';
 import 'package:ngy_app/widgets/chat/message_actions_sheet.dart';
+import 'package:ngy_app/widgets/chat/message_menu_arrow.dart';
 import 'package:ngy_app/widgets/meal_thumbnail_image.dart';
 import 'package:ngy_app/widgets/reaction_badge.dart';
 import 'package:provider/provider.dart';
@@ -167,6 +169,71 @@ void main() {
   Future<void> pickEmoji(WidgetTester tester, String emoji) async {
     await tester.tap(find.text(emoji).last);
     await settle(tester);
+  }
+
+  final Finder menuArrow = find.byWidgetPredicate((widget) =>
+      widget is Semantics && widget.properties.label == kMessageMenuLabel);
+
+  Future<TestGesture> hoverOver(WidgetTester tester, Finder target) async {
+    final TestGesture mouse =
+        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(target));
+    await settle(tester);
+    return mouse;
+  }
+
+  int nextClickDevice = 100;
+
+  Future<void> macClick(
+    WidgetTester tester,
+    TestGesture mouse,
+    Finder target,
+  ) async {
+    final Offset at = tester.getCenter(target);
+    await mouse.moveTo(at);
+    await settle(tester);
+    final int device = nextClickDevice++;
+    final TestGesture click = TestGesture(
+      dispatcher: tester.sendEventToBinding,
+      kind: PointerDeviceKind.mouse,
+      device: device,
+      pointer: device,
+    );
+    await click.addPointer(location: at);
+    await click.down(at);
+    await click.up();
+    await click.removePointer();
+    await settle(tester);
+  }
+
+  Future<void> desktopClick(
+    WidgetTester tester,
+    TestGesture mouse,
+    Finder target,
+  ) async {
+    final Offset at = tester.getCenter(target);
+    await mouse.moveTo(at);
+    await settle(tester);
+    await mouse.down(at);
+    await mouse.up();
+    await settle(tester);
+  }
+
+  Finder arrowAround(Finder content) =>
+      find.ancestor(of: content, matching: find.byType(MessageMenuArrow));
+
+  void expectMenuBelow(WidgetTester tester, Rect arrow) {
+    final Rect first = tester.getRect(popupItem('Yanıtla'));
+    final double screenWidth =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(first.top, greaterThanOrEqualTo(arrow.bottom));
+    if (arrow.left < screenWidth - arrow.right) {
+      expect(first.left, moreOrLessEquals(arrow.left));
+    } else {
+      expect(first.right, moreOrLessEquals(arrow.right));
+    }
   }
 
   List<String> popupLabels(WidgetTester tester) {
@@ -361,4 +428,204 @@ void main() {
     expect(await reactionsOf(tester, db, 'p2'),
         <String, String>{_officeUid: '🙏'});
   }, variant: TargetPlatformVariant.desktop());
+
+  group('Menü oku (Mac\'teki iPad uygulaması)', () {
+    final TargetPlatformVariant ios =
+        TargetPlatformVariant.only(TargetPlatform.iOS);
+
+    testWidgets('fare gelmeden ok yok; gelince baloncuğun sağ üst köşesinde '
+        'belirir, başka mesaja geçince oraya taşınır, çıkınca kaybolur',
+        (tester) async {
+      await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+      expect(find.byType(MessageMenuArrow), findsWidgets);
+      expect(menuArrow, findsNothing);
+
+      final TestGesture mouse = await hoverOver(tester, find.text(_officeText));
+      expect(menuArrow, findsOneWidget);
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(arrowAround(find.text(_officeText))).topRight);
+      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
+
+      await mouse.moveTo(tester.getCenter(find.text(_clientText)));
+      await settle(tester);
+      expect(menuArrow, findsOneWidget);
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(arrowAround(find.text(_clientText))).topRight);
+
+      await mouse.moveTo(Offset.zero);
+      await settle(tester);
+      expect(menuArrow, findsNothing);
+      expect(tester.takeException(), isNull);
+    }, variant: ios);
+
+    testWidgets('oka tıklayınca menü okun altında açılır, açıkken ok kalır; '
+        '"Yanıtla" mesajı yanıt şeridine alır', (tester) async {
+      await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+      final TestGesture mouse = await hoverOver(tester, find.text(_officeText));
+      final Rect arrow = tester.getRect(menuArrow);
+
+      await macClick(tester, mouse, menuArrow);
+      expect(popupLabels(tester),
+          <String>['Yanıtla', kMessageReactLabel, 'Mesajı Kopyala']);
+      expect(find.byType(BottomSheet), findsNothing);
+      expectMenuBelow(tester, arrow);
+      expect(menuArrow, findsOneWidget);
+
+      await tester.tap(popupItem('Yanıtla'));
+      await settle(tester);
+      expect(anyPopupItem, findsNothing);
+      expect(find.text(_officeText), findsNWidgets(2));
+      expect(menuArrow, findsOneWidget);
+    }, variant: ios);
+
+    testWidgets('mesaja ayrı bir tıklama, fare üzerindeyken oku gizlemez',
+        (tester) async {
+      await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+      final TestGesture mouse = await hoverOver(tester, find.text(_officeText));
+      expect(menuArrow, findsOneWidget);
+
+      await macClick(tester, mouse, find.text(_officeText));
+      expect(anyPopupItem, findsNothing);
+      expect(menuArrow, findsOneWidget);
+    }, variant: ios);
+
+    testWidgets('danışan oktan ofisin yazısına ifade bırakır; kendi yazısının '
+        'okunda "İfade Bırak" yok', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _clientUid, onMac: true);
+
+      final TestGesture mouse = await hoverOver(tester, find.text(_officeText));
+      await macClick(tester, mouse, menuArrow);
+      await tester.tap(popupItem(kMessageReactLabel));
+      await settle(tester);
+      expect(anyPopupItem, findsNothing);
+      await pickEmoji(tester, '❤️');
+      expect(await reactionsOf(tester, db, 'o1'),
+          <String, String>{_clientUid: '❤️'});
+      expect(find.byType(ReactionBadge), findsOneWidget);
+
+      await mouse.moveTo(tester.getCenter(find.text(_clientText)));
+      await settle(tester);
+      final Rect ownArrow = tester.getRect(menuArrow);
+      await macClick(tester, mouse, menuArrow);
+      expect(popupLabels(tester), <String>['Yanıtla', 'Mesajı Kopyala']);
+      expectMenuBelow(tester, ownArrow);
+      await tester.tapAt(Offset.zero);
+      await settle(tester);
+      expect(await reactionsOf(tester, db, 'c1'), isEmpty);
+    }, variant: ios);
+
+    testWidgets('ofis albümdeki tek bir fotoğrafın okundan ifade bırakır; ok '
+        'fotoğrafın köşesinde, koyu zeminde', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _officeUid, onMac: true);
+
+      final TestGesture mouse = await hoverOver(tester, thumbnailOf('p1'));
+      expect(menuArrow, findsOneWidget);
+      final Finder tileArrow = arrowAround(thumbnailOf('p1'));
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(tileArrow).topRight);
+      expect(tester.widget<MessageMenuArrow>(tileArrow).iconColor,
+          Colors.white);
+
+      await macClick(tester, mouse, menuArrow);
+      expect(popupLabels(tester), <String>[
+        'Yanıtla',
+        kMessageReactLabel,
+        "Öğün Fotoğrafları'nda göster",
+      ]);
+      await tester.tap(popupItem(kMessageReactLabel));
+      await settle(tester);
+      await pickEmoji(tester, '👍');
+
+      expect(await reactionsOf(tester, db, 'p1'),
+          <String, String>{_officeUid: '👍'});
+      for (final String id in _albumIds.where((id) => id != 'p1')) {
+        expect(await reactionsOf(tester, db, id), isEmpty, reason: id);
+      }
+    }, variant: ios);
+
+    testWidgets('öğün etiketiyle başlayan baloncukta ok baloncuk renginde; '
+        'fotoğrafla başlayan eski mesajda koyu zeminde', (tester) async {
+      final FakeFirebaseFirestore db =
+          await pumpChat(tester, viewerUid: _officeUid, onMac: true);
+      final MessageMenuArrow mealArrow = tester.widget<MessageMenuArrow>(
+          arrowAround(thumbnailOf(_singlePhotoId)));
+      expect(mealArrow.background, ChatBubbleStyle.other.background);
+      expect(mealArrow.iconColor, ChatBubbleStyle.other.secondaryText);
+
+      final Timestamp at = Timestamp.fromDate(
+          _start.add(const Duration(minutes: 40)));
+      await tester.runAsync(() => db
+              .collection('chats')
+              .doc(_clientUid)
+              .collection('messages')
+              .doc('g1')
+              .set({
+            'chatId': _clientUid,
+            'senderId': _clientUid,
+            'imageUrl': 'https://x/g1.jpg',
+            'thumbUrl': 'https://x/g1_thumb.jpg',
+            'createdAt': at,
+            'clientCreatedAt': at,
+          }));
+      await settle(tester);
+
+      final Finder legacyArrow = arrowAround(thumbnailOf('g1'));
+      expect(tester.widget<MessageMenuArrow>(legacyArrow).iconColor,
+          Colors.white);
+      await hoverOver(tester, thumbnailOf('g1'));
+      expect(tester.getRect(menuArrow).topRight,
+          tester.getRect(legacyArrow).topRight);
+    }, variant: ios);
+  });
+
+  testWidgets('masaüstünde yazının ve albüm fotoğrafının okundan ifade '
+      'bırakılır', (tester) async {
+    final FakeFirebaseFirestore db =
+        await pumpChat(tester, viewerUid: _officeUid);
+    expect(menuArrow, findsNothing);
+
+    final TestGesture mouse = await hoverOver(tester, find.text(_clientText));
+    final Rect arrow = tester.getRect(menuArrow);
+    expect(arrow.topRight,
+        tester.getRect(arrowAround(find.text(_clientText))).topRight);
+    await desktopClick(tester, mouse, menuArrow);
+    expect(popupLabels(tester),
+        <String>['Yanıtla', kMessageReactLabel, 'Mesajı Kopyala']);
+    expectMenuBelow(tester, arrow);
+    await tester.tap(popupItem(kMessageReactLabel));
+    await settle(tester);
+    await pickEmoji(tester, '😢');
+    expect(await reactionsOf(tester, db, 'c1'),
+        <String, String>{_officeUid: '😢'});
+
+    await mouse.moveTo(tester.getCenter(thumbnailOf('p2')));
+    await settle(tester);
+    expect(tester.getRect(menuArrow).topRight,
+        tester.getRect(arrowAround(thumbnailOf('p2'))).topRight);
+    await desktopClick(tester, mouse, menuArrow);
+    await tester.tap(popupItem(kMessageReactLabel));
+    await settle(tester);
+    await pickEmoji(tester, '🙏');
+    expect(await reactionsOf(tester, db, 'p2'),
+        <String, String>{_officeUid: '🙏'});
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('iPhone, iPad ve Android\'de fare gelince de ok çıkmaz',
+      (tester) async {
+    await pumpChat(tester, viewerUid: _officeUid);
+    expect(find.byType(MessageMenuArrow), findsNothing);
+
+    final TestGesture mouse = await hoverOver(tester, find.text(_clientText));
+    expect(menuArrow, findsNothing);
+    await mouse.moveTo(tester.getCenter(thumbnailOf('p1')));
+    await settle(tester);
+    expect(menuArrow, findsNothing);
+    expect(find.byType(MessageMenuArrow), findsNothing);
+  }, variant: const TargetPlatformVariant(<TargetPlatform>{
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  }));
 }

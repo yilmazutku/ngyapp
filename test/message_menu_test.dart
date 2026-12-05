@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngy_app/widgets/chat/message_actions_sheet.dart';
+import 'package:ngy_app/widgets/reaction_picker.dart';
 
 void main() {
   const Set<TargetPlatform> desktopPlatforms = {
@@ -15,7 +16,7 @@ void main() {
         final bool expected = desktopPlatforms.contains(platform) ||
             (platform == TargetPlatform.iOS && onMac);
         expect(
-          messageMenuOnRightClick(platform, iosAppOnMac: onMac),
+          messageMenuByMouse(platform, iosAppOnMac: onMac),
           expected,
           reason: '$platform, Mac: $onMac',
         );
@@ -84,6 +85,99 @@ void main() {
       final MessageActionChoice? choice = await chosen;
       expect(choice?.emoji, '❤️');
       expect(choice?.action, isNull);
+    });
+
+    testWidgets('alan verilince menü alanın altından, ekranın boş tarafına '
+        'açılır; ifade seçicisi alanın ortasında açılır', (tester) async {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final BuildContext context = await pumpPage(tester);
+      final Finder reply = find.widgetWithText(PopupMenuItem<Object>, 'Yanıtla');
+
+      Future<MessageActionChoice?> openBelow(Rect anchor) => showMessageMenuAt(
+            context,
+            globalPosition: anchor.topLeft,
+            anchorSize: anchor.size,
+            canReact: true,
+            actions: const <MessageAction>[MessageAction.reply],
+          );
+
+      Future<void> dismiss() async {
+        await tester.tapAt(const Offset(5, 590));
+        await tester.pumpAndSettle();
+      }
+
+      const Rect nearLeft = Rect.fromLTWH(100, 120, 36, 0);
+      final Future<MessageActionChoice?> left = openBelow(nearLeft);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(reply).left, moreOrLessEquals(nearLeft.left));
+      expect(tester.getRect(reply).top, greaterThanOrEqualTo(nearLeft.bottom));
+      await dismiss();
+      expect(await left, isNull);
+
+      const Rect nearRight = Rect.fromLTWH(700, 120, 36, 0);
+      final Future<MessageActionChoice?> right = openBelow(nearRight);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(reply).right, moreOrLessEquals(nearRight.right));
+      expect(tester.getRect(reply).top, greaterThanOrEqualTo(nearRight.bottom));
+      await dismiss();
+      expect(await right, isNull);
+
+      Future<Rect> pickerRectFor(Rect anchor) async {
+        final Future<MessageActionChoice?> picked = openBelow(anchor);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(kMessageReactLabel));
+        await tester.pumpAndSettle();
+        final Rect picker = tester.getRect(find.byType(QuickReactionRow));
+        await tester.tap(find.text('👍'));
+        await tester.pumpAndSettle();
+        expect((await picked)?.emoji, '👍');
+        return picker;
+      }
+
+      const Rect middle = Rect.fromLTWH(380, 300, 36, 0);
+      final Rect underArrow = await pickerRectFor(middle);
+      final Rect atCenter = await pickerRectFor(middle.center & Size.zero);
+      expect(underArrow, atCenter);
+      expect(underArrow.bottom, lessThan(middle.top));
+    });
+
+    testWidgets('altta yer yoksa menü alanın ya da tıklanan noktanın üstünden '
+        'açılır', (tester) async {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final BuildContext context = await pumpPage(tester);
+      final Finder reply = find.widgetWithText(PopupMenuItem<Object>, 'Yanıtla');
+      final Finder react =
+          find.widgetWithText(PopupMenuItem<Object>, kMessageReactLabel);
+
+      for (final Rect anchor in const <Rect>[
+        Rect.fromLTWH(100, 540, 36, 36),
+        Rect.fromLTWH(300, 560, 0, 0),
+      ]) {
+        final Future<MessageActionChoice?> chosen = showMessageMenuAt(
+          context,
+          globalPosition: anchor.topLeft,
+          anchorSize: anchor.size,
+          canReact: true,
+          actions: const <MessageAction>[MessageAction.reply],
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getRect(reply).top, lessThan(anchor.top),
+            reason: '$anchor');
+        expect(tester.getRect(react).bottom, lessThanOrEqualTo(anchor.top),
+            reason: '$anchor');
+        expect(tester.getRect(react).bottom, greaterThan(anchor.top - 16),
+            reason: '$anchor');
+        expect(tester.getRect(reply).left, moreOrLessEquals(anchor.left),
+            reason: '$anchor');
+
+        await tester.tapAt(const Offset(790, 5));
+        await tester.pumpAndSettle();
+        expect(await chosen, isNull);
+      }
     });
 
     testWidgets('kendi mesajında "İfade Bırak" yok; kapatılırsa null döner',
