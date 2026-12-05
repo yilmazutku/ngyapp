@@ -160,9 +160,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect(arrow, findsOneWidget);
-    expect(opacity(), inExclusiveRange(0, 1));
+    final double faded = opacity();
+    expect(faded, inExclusiveRange(0, 1));
 
     await mouse.moveTo(tester.getCenter(bubble));
+    await tester.pump();
+    expect(opacity(), moreOrLessEquals(faded));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(opacity(), greaterThan(faded));
     await tester.pumpAndSettle();
     expect(arrow, findsOneWidget);
     expect(opacity(), 1);
@@ -292,6 +297,16 @@ void main() {
       pointer: nextDevice++,
     );
     await click.addPointer(location: arrowCenter);
+    await tester.pump();
+    expect(
+      tester
+          .widget<FadeTransition>(find
+              .ancestor(of: arrow, matching: find.byType(FadeTransition))
+              .first)
+          .opacity
+          .value,
+      greaterThan(0.5),
+    );
     await click.down(arrowCenter);
     await tester.pump(const Duration(milliseconds: 80));
     await click.up();
