@@ -112,9 +112,13 @@ class FcmService {
     '0MvvbZsjbmNPW4QYShRNSOOtkE43', // Nilay
   };
 
-  static const String _chatMutedTokensField = 'chatMutedFcmTokens';
+  static const String chatMutedTokensField = 'chatMutedFcmTokens';
   static const String _chatMutedKeyPrefix = 'chatNotifications.muted.';
-  static const Duration _chatMuteWriteTimeout = Duration(seconds: 5);
+
+  static String chatMutedKey(String uid) => '$_chatMutedKeyPrefix$uid';
+
+  static bool isChatMutedIn(SharedPreferences? prefs, String? uid) =>
+      uid != null && (prefs?.getBool(chatMutedKey(uid)) ?? false);
 
   SharedPreferences? _prefs;
 
@@ -307,14 +311,8 @@ class FcmService {
 
     // Check in-app notification flags based on notification type
     final type = (message.data['type'] ?? '').toString();
-    final isChatNotification = type == 'chat' || type == 'chat_admin';
-    final isAnnouncementNotification = type == 'news';
-    
-    if (isChatNotification &&
-        (!showInAppChatNotifications || _isChatMuted(currentUser?.uid))) {
-      return;
-    }
-    if (isAnnouncementNotification && !showInAppAnnouncementNotifications) {
+    if (hidesInAppBanner(type,
+        chatMuted: isChatMutedIn(_prefs, currentUser?.uid))) {
       return;
     }
 
@@ -324,6 +322,14 @@ class FcmService {
       body: notification.body ?? '',
       data: message.data,
     );
+  }
+
+  @visibleForTesting
+  static bool hidesInAppBanner(String type, {required bool chatMuted}) {
+    if (type == 'chat' || type == 'chat_admin') {
+      return !showInAppChatNotifications || chatMuted;
+    }
+    return type == 'news' && !showInAppAnnouncementNotifications;
   }
 
   /// Bildirim [uid] kullanıcısına mı gönderilmiş. Cihazın jetonu, önceki
@@ -572,7 +578,7 @@ class FcmService {
     try {
       _listenForTokenRefresh();
 
-      final token = await _token();
+      final token = await deviceToken();
       if (token == null) {
         return;
       }
@@ -582,37 +588,7 @@ class FcmService {
     }
   }
 
-  Future<String?> _token() => _messaging.getToken();
-
-  bool _isChatMuted(String? uid) =>
-      uid != null && (_prefs?.getBool('$_chatMutedKeyPrefix$uid') ?? false);
-
-  Future<bool> isChatNotificationsMuted() async {
-    final User? user = _auth.currentUser;
-    if (user == null) return false;
-    _prefs ??= await SharedPreferences.getInstance();
-    return _isChatMuted(user.uid);
-  }
-
-  Future<bool> setChatNotificationsMuted(bool muted) async {
-    final User? user = _auth.currentUser;
-    if (!isSupported || user == null) return false;
-    final SharedPreferences prefs =
-        _prefs ??= await SharedPreferences.getInstance();
-    await prefs.setBool('$_chatMutedKeyPrefix${user.uid}', muted);
-    try {
-      final String? token = await _token().timeout(_chatMuteWriteTimeout);
-      if (token == null) return false;
-      await _firestore.collection('users').doc(user.uid).update({
-        _chatMutedTokensField: muted
-            ? FieldValue.arrayUnion([token])
-            : FieldValue.arrayRemove([token]),
-      }).timeout(_chatMuteWriteTimeout);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
+  Future<String?> deviceToken() => _messaging.getToken();
 
   /// [token]'ı kullanıcının kaydına yazar; sunucudaki kayıtta zaten o varsa
   /// ya da hesap silme talebi varsa (giriş o hesabı hemen çıkarır, bkz.
@@ -637,7 +613,7 @@ class FcmService {
     }
 
     final Map<String, Object>? update = tokenSaveUpdate(uid, token, data,
-        chatMuted: _prefs == null ? null : _isChatMuted(uid));
+        chatMuted: _prefs == null ? null : isChatMutedIn(_prefs, uid));
     if (update == null) return;
 
     // update (set-merge değil): kullanıcı kaydı cihazda yokken çevrimdışı
@@ -667,8 +643,8 @@ class FcmService {
     }
     if (chatMuted != null &&
         isAdmin(uid) &&
-        chatMuted != _listContains(data?[_chatMutedTokensField], token)) {
-      update[_chatMutedTokensField] = chatMuted
+        chatMuted != _listContains(data?[chatMutedTokensField], token)) {
+      update[chatMutedTokensField] = chatMuted
           ? FieldValue.arrayUnion([token])
           : FieldValue.arrayRemove([token]);
     }
@@ -697,12 +673,12 @@ class FcmService {
     final bool inList = _listContains(data['fcmTokens'], token);
     final bool isLatest = data['fcmToken'] == token;
     final bool chatMuted =
-        isAdmin(uid) && _listContains(data[_chatMutedTokensField], token);
+        isAdmin(uid) && _listContains(data[chatMutedTokensField], token);
     if (!inList && !isLatest && !chatMuted) return null;
     return {
       if (isLatest) 'fcmToken': FieldValue.delete(),
       if (inList) 'fcmTokens': FieldValue.arrayRemove([token]),
-      if (chatMuted) _chatMutedTokensField: FieldValue.arrayRemove([token]),
+      if (chatMuted) chatMutedTokensField: FieldValue.arrayRemove([token]),
     };
   }
 
@@ -748,7 +724,8 @@ class FcmService {
     final String token;
     try {
       // Çevrimdışıyken jeton okuması da uzun sürebilir: çıkışı bekletmesin.
-      final String? current = await _token().timeout(_logoutWriteTimeout);
+      final String? current =
+          await deviceToken().timeout(_logoutWriteTimeout);
       if (current == null) return;
       token = current;
     } catch (e) {
