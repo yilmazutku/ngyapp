@@ -8,7 +8,7 @@ const String kMessageReactLabel = 'İfade Bırak';
 
 final Object _reactMenuValue = Object();
 
-bool messageMenuOnRightClick(
+bool messageMenuByMouse(
   TargetPlatform platform, {
   required bool iosAppOnMac,
 }) {
@@ -26,8 +26,8 @@ bool messageMenuOnRightClick(
 }
 
 /// Bir mesaj üzerindeki işlemler. Dokunmatikte uzun basınca açılan menü
-/// ([showMessageActionsSheet]) ve sağ tık menüsü ([showMessageMenuAt]) aynı
-/// adları kullanır.
+/// ([showMessageActionsSheet]) ile sağ tık ve mesajın menü oku menüsü
+/// ([showMessageMenuAt]) aynı adları kullanır.
 enum MessageAction {
   reply('Yanıtla', Icons.reply),
   copy('Mesajı Kopyala', Icons.copy),
@@ -117,6 +117,7 @@ Future<MessageActionChoice?> showMessageActionsSheet(
 Future<MessageActionChoice?> showMessageMenuAt(
   BuildContext context, {
   required Offset globalPosition,
+  Size anchorSize = Size.zero,
   required bool canReact,
   required List<MessageAction> actions,
   String? currentEmoji,
@@ -124,6 +125,7 @@ Future<MessageActionChoice?> showMessageMenuAt(
   final Object? choice = await showMenuAt<Object>(
     context,
     globalPosition: globalPosition,
+    anchorSize: anchorSize,
     items: [
       for (final MessageAction action in actions)
         if (action == MessageAction.reply)
@@ -143,7 +145,7 @@ Future<MessageActionChoice?> showMessageMenuAt(
 
   final String? emoji = await showReactionPicker(
     context,
-    globalPosition: globalPosition,
+    globalPosition: (globalPosition & anchorSize).center,
     currentEmoji: currentEmoji,
   );
   return emoji == null ? null : MessageActionChoice.emoji(emoji);
