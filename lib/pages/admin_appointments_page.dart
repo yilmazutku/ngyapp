@@ -698,9 +698,9 @@ class _AdminAppointmentsPageState extends State<AdminAppointmentsPage> {
     appointments.sort((a, b) {
       switch (sortOption) {
         case 'Tarih Artan':
-          return a.calendarDateTime.compareTo(b.calendarDateTime);
+          return a.effectiveDateTime.compareTo(b.effectiveDateTime);
         case 'Tarih Azalan':
-          return b.calendarDateTime.compareTo(a.calendarDateTime);
+          return b.effectiveDateTime.compareTo(a.effectiveDateTime);
         case 'İsim A-Z':
           return (a.user?.fullName ?? '').compareTo(b.user?.fullName ?? '');
         case 'İsim Z-A':
@@ -826,7 +826,7 @@ class _AdminAppointmentsPageState extends State<AdminAppointmentsPage> {
     required bool isClickCandidate,
   }) {
     if (_drag != null) return;
-    final DateTime start = appt.calendarDateTime;
+    final DateTime start = appt.effectiveDateTime;
     _drag = _AppointmentDrag(
       appointment: appt,
       originalStart: DateTime(
@@ -1013,7 +1013,7 @@ class _AdminAppointmentsPageState extends State<AdminAppointmentsPage> {
 
     // Meetings (appointments).
     for (final appt in dayAppointments) {
-      final start = appt.calendarDateTime;
+      final start = appt.effectiveDateTime;
       if (!_isWithinGrid(start)) continue;
       // "Tartım" visits keep their real (short) duration for overlap packing
       // but render at a taller minimum height so the label stays readable.
@@ -1226,7 +1226,7 @@ class _AdminAppointmentsPageState extends State<AdminAppointmentsPage> {
 
   Widget _buildAppointmentCard(AppointmentModel appt, double cardHeight) {
     final Widget face =
-        _appointmentCardFace(appt, cardHeight, appt.calendarDateTime);
+        _appointmentCardFace(appt, cardHeight, appt.effectiveDateTime);
     if (!appt.isReschedulable) {
       return GestureDetector(
         onTap: () => _showEditAppointmentDialog(context, appt),
@@ -2073,7 +2073,7 @@ class _AdminAppointmentsPageState extends State<AdminAppointmentsPage> {
                         // Use effective date (postponedDate if exists for postponed appointments)
                         final Map<DateTime, List<AppointmentModel>> byDay = {};
                         for (final appt in appointments) {
-                          final key = _dateOnly(appt.calendarDateTime);
+                          final key = _dateOnly(appt.effectiveDateTime);
                           (byDay[key] ??= <AppointmentModel>[]).add(appt);
                         }
 

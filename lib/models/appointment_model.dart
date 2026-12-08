@@ -135,19 +135,20 @@ class AppointmentModel {
   /// recorded, and appointments predating [postponedBy] carry only the date.
   bool get wasPostponed => postponedDate != null || postponedBy != null;
 
-  /// Randevunun listelerde gösterilecek tarihi: ertelenmiş ya da ertelendikten
-  /// sonra "Yapıldı"ya çekilmiş bir randevuda ertelendiği **yeni** tarih, diğer
-  /// her durumda planlanan tarih.
+  static const List<AppointmentStatus> statusesOnPostponedDate =
+      <AppointmentStatus>[
+    AppointmentStatus.postponed,
+    AppointmentStatus.completed,
+  ];
+
+  /// Randevunun listelerde ve takvimde durduğu, dolu saat olarak kapladığı
+  /// tarih: ertelenmiş ya da ertelendikten sonra "Yapıldı"ya çekilmiş bir
+  /// randevuda ertelendiği **yeni** tarih, diğer her durumda planlanan tarih.
   ///
   /// Yeni tarih seçilmeden de erteleme kaydedilebildiği için ("Ertelendi" ama
   /// [postponedDate] boş) o durumda planlanan tarih kullanılır.
   DateTime get effectiveDateTime =>
-      (status == AppointmentStatus.postponed && postponedDate != null)
-          ? postponedDate!
-          : displayDateTime;
-
-  DateTime get calendarDateTime =>
-      (status == AppointmentStatus.postponed && postponedDate != null)
+      (postponedDate != null && statusesOnPostponedDate.contains(status))
           ? postponedDate!
           : appointmentDateTime;
 

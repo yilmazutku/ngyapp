@@ -829,7 +829,7 @@ const BUSY_SLOTS_COLLECTION = 'busySlots';
 /** backfillBusySlots'ta aynı anda eşitlenen randevu sayısı. */
 const BUSY_SLOT_SYNC_CHUNK = 100;
 
-const POSTPONED_STATUS = 'Ertelendi';
+const STATUSES_ON_POSTPONED_DATE = new Set(['Ertelendi', 'Yapıldı']);
 
 /**
  * @param {*} value Alan değeri.
@@ -842,17 +842,17 @@ function isTimestamp(value) {
 /**
  * Bir randevunun busySlots aynası; saat seçicide yer kaplamıyorsa null.
  * Randevu takvimde nerede duruyorsa orayı kaplar
- * (AppointmentModel.calendarDateTime): "Ertelendi" ve yeni tarihi seçilmişse
- * ertelendiği tarih, değilse kendi tarihi. Diğer durumlar da (Yapıldı,
- * Yakıldı) dolu sayılır; yalnızca saati olmayan kayıt yer kaplamaz. Süre yoksa
- * uygulama 30 dakika sayar (AppointmentModel.fromDocument), burada boş
- * bırakılır.
+ * (AppointmentModel.effectiveDateTime): "Ertelendi" ya da ertelendikten sonra
+ * "Yapıldı"ya çekilmiş ve yeni tarihi seçilmişse ertelendiği tarih, değilse
+ * kendi tarihi. Diğer durumlar da (Planlandı, Yakıldı) dolu sayılır; yalnızca
+ * saati olmayan kayıt yer kaplamaz. Süre yoksa uygulama 30 dakika sayar
+ * (AppointmentModel.fromDocument), burada boş bırakılır.
  * @param {Object|undefined} data Randevu dokümanı.
  * @return {Object|null} Ayna dokümanı.
  */
 function busySlotOf(data) {
   if (!data) return null;
-  const start = data.status === POSTPONED_STATUS &&
+  const start = STATUSES_ON_POSTPONED_DATE.has(data.status) &&
       isTimestamp(data.postponedDate) ?
     data.postponedDate :
     data.appointmentDateTime;

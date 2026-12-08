@@ -238,7 +238,7 @@ class TimeslotManager extends ChangeNotifier {
         // time must not write the same slot twice.
         final bookedTimeSlots = <String>{};
         for (var appointment in appointments) {
-          bookedTimeSlots.add(_slotKey(appointment.calendarDateTime));
+          bookedTimeSlots.add(_slotKey(appointment.effectiveDateTime));
         }
 
         if (bookedTimeSlots.isNotEmpty) {
@@ -311,7 +311,7 @@ class TimeslotManager extends ChangeNotifier {
 
       // Ensure each appointment's own start-time slot exists in storedTimes
       for (var appointment in activeAppointments) {
-        final timeSlot = _slotKey(appointment.calendarDateTime);
+        final timeSlot = _slotKey(appointment.effectiveDateTime);
         if (storedTimeSet.add(timeSlot)) {
           storedTimes.add(timeSlot);
         }
@@ -495,9 +495,11 @@ class TimeslotManager extends ChangeNotifier {
       byAppointmentDate: appointments
           .where(_appointmentDateField, isGreaterThanOrEqualTo: startDate)
           .where(_appointmentDateField, isLessThan: endDate),
-      byPostponedDate: appointments
-          .where(_postponedDateField, isGreaterThanOrEqualTo: startDate)
-          .where(_postponedDateField, isLessThan: endDate),
+      byPostponedDate: <Query<Map<String, dynamic>>>[
+        appointments
+            .where(_postponedDateField, isGreaterThanOrEqualTo: startDate)
+            .where(_postponedDateField, isLessThan: endDate),
+      ],
       startDate: startDate,
       endDate: endDate,
     );
@@ -516,11 +518,15 @@ class TimeslotManager extends ChangeNotifier {
       byAppointmentDate: appointments
           .where(_appointmentDateField, isGreaterThanOrEqualTo: startDate)
           .where(_appointmentDateField, isLessThan: endDate),
-      byPostponedDate: appointments
-          .where(_isDeletedField, isNull: true)
-          .where(_statusField, isEqualTo: AppointmentStatus.postponed.label)
-          .where(_postponedDateField, isGreaterThanOrEqualTo: startDate)
-          .where(_postponedDateField, isLessThan: endDate),
+      byPostponedDate: <Query<Map<String, dynamic>>>[
+        for (final AppointmentStatus status
+            in AppointmentModel.statusesOnPostponedDate)
+          appointments
+              .where(_isDeletedField, isNull: true)
+              .where(_statusField, isEqualTo: status.label)
+              .where(_postponedDateField, isGreaterThanOrEqualTo: startDate)
+              .where(_postponedDateField, isLessThan: endDate),
+      ],
       startDate: startDate,
       endDate: endDate,
     );
@@ -528,14 +534,15 @@ class TimeslotManager extends ChangeNotifier {
 
   Future<List<AppointmentModel>> _appointmentsOnCalendar({
     required Query<Map<String, dynamic>> byAppointmentDate,
-    required Query<Map<String, dynamic>> byPostponedDate,
+    required List<Query<Map<String, dynamic>>> byPostponedDate,
     required DateTime startDate,
     required DateTime endDate,
   }) async {
     final List<QuerySnapshot<Map<String, dynamic>>> snapshots =
         await Future.wait(<Future<QuerySnapshot<Map<String, dynamic>>>>[
       byAppointmentDate.get(),
-      byPostponedDate.get(),
+      for (final Query<Map<String, dynamic>> query in byPostponedDate)
+        query.get(),
     ]);
     final Map<String, AppointmentModel> byPath = <String, AppointmentModel>{};
     for (final QuerySnapshot<Map<String, dynamic>> snapshot in snapshots) {
@@ -543,7 +550,7 @@ class TimeslotManager extends ChangeNotifier {
           in snapshot.docs) {
         if (doc.data()[_appointmentDateField] is! Timestamp) continue;
         final AppointmentModel appointment = AppointmentModel.fromDocument(doc);
-        final DateTime start = appointment.calendarDateTime;
+        final DateTime start = appointment.effectiveDateTime;
         if (start.isBefore(startDate) || !start.isBefore(endDate)) continue;
         byPath[doc.reference.path] = appointment;
       }
