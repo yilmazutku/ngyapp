@@ -10,8 +10,12 @@ class AppointmentManager extends ChangeNotifier {
   static const String _fieldMeetingsBurned = 'meetingsBurned';
 
   final SubProvider subProvider;
+  final FirebaseFirestore? _dbOverride;
 
-  AppointmentManager({required this.subProvider});
+  AppointmentManager({required this.subProvider, FirebaseFirestore? db})
+      : _dbOverride = db;
+
+  FirebaseFirestore get _db => _dbOverride ?? FirebaseFirestore.instance;
 
   /// AppointmentStatus.fromLabel already falls back to "Planlandı" for an
   /// unknown label; this only adds the null case for a document with no status.
@@ -52,7 +56,7 @@ class AppointmentManager extends ChangeNotifier {
           : null;
 
   DocumentReference<Map<String, dynamic>> _subRef(String userId, String subId) =>
-      FirebaseFirestore.instance
+      _db
           .collection('users')
           .doc(userId)
           .collection('subscriptions')
@@ -60,7 +64,7 @@ class AppointmentManager extends ChangeNotifier {
 
   DocumentReference<Map<String, dynamic>> _apptRef(
           String userId, String appointmentId) =>
-      FirebaseFirestore.instance
+      _db
           .collection('users')
           .doc(userId)
           .collection('appointments')
@@ -81,7 +85,6 @@ class AppointmentManager extends ChangeNotifier {
   /// write would leave meetingsCompleted/meetingsBurned drifting from reality.
   Future<void> addAppointment(AppointmentModel appointment) async {
     try {
-      final db = FirebaseFirestore.instance;
       final apptRef = _apptRef(appointment.userId, appointment.appointmentId);
 
       final String? subId = appointment.subscriptionId;
@@ -94,7 +97,7 @@ class AppointmentManager extends ChangeNotifier {
       // An appointment without a subscription is normal; only a named-but-gone
       // subscription is worth warning about.
 
-      final batch = db.batch();
+      final batch = _db.batch();
       batch.set(apptRef, appointment.toMap());
       if (touchesSub) {
         batch.update(_subRef(appointment.userId, subId!), <String, Object?>{
@@ -122,7 +125,6 @@ class AppointmentManager extends ChangeNotifier {
   /// batch.
   Future<void> updateAppointment(AppointmentModel updated) async {
     try {
-      final db = FirebaseFirestore.instance;
       final apptRef = _apptRef(updated.userId, updated.appointmentId);
 
       // subId -> counter field -> net delta
@@ -177,7 +179,7 @@ class AppointmentManager extends ChangeNotifier {
         }
       }
 
-      final batch = db.batch();
+      final batch = _db.batch();
       // A missing previous document is an add, so set() (not update()) is used.
       if (prev == null) {
         batch.set(apptRef, updated.toMap());
@@ -259,7 +261,6 @@ class AppointmentManager extends ChangeNotifier {
         bool returnPostponementRight = false,
       }) async {
     try {
-      final db = FirebaseFirestore.instance;
       final apptRef = _apptRef(userId, appointmentId);
 
       final snap = await apptRef.get();
@@ -300,7 +301,7 @@ class AppointmentManager extends ChangeNotifier {
         },
       };
 
-      final batch = db.batch();
+      final batch = _db.batch();
       batch.delete(apptRef);
       if (subUpdates.isNotEmpty) {
         batch.update(_subRef(userId, subId!), subUpdates);
@@ -322,7 +323,7 @@ class AppointmentManager extends ChangeNotifier {
   Future<List<AppointmentModel>> fetchAppointments(String? subscriptionId,
       {required bool showAllAppointments, required String userId, AppointmentFilterParams? filterParams}) async {
     try {
-      Query query = FirebaseFirestore.instance
+      Query query = _db
           .collection('users')
           .doc(userId)
           .collection('appointments')
@@ -437,7 +438,7 @@ class AppointmentManager extends ChangeNotifier {
       final Map<String, AppointmentModel> appointmentsMap = {};
 
       // Query 1: Fetch appointments by appointmentDateTime
-      Query query1 = FirebaseFirestore.instance
+      Query query1 = _db
           .collectionGroup('appointments')
           .where('isDeleted', isNull:true );
       if (startDate != null) {
@@ -459,28 +460,35 @@ class AppointmentManager extends ChangeNotifier {
         appointmentsMap[appointment.appointmentId] = appointment;
       }
 
-      // Query 2: Fetch postponed appointments by postponedDate (if date range specified)
+      // Query 2: Fetch appointments that sit on their postponedDate (if date range specified)
       if (startDate != null || endDate != null) {
-        Query query2 = FirebaseFirestore.instance
-            .collectionGroup('appointments')
-            .where('isDeleted', isNull:true );
-        query2 = query2.where('status', isEqualTo: AppointmentStatus.postponed.label);
-        if (startDate != null) {
-          query2 = query2.where('postponedDate', isGreaterThanOrEqualTo: startDate);
-        }
-        if (endDate != null) {
-          query2 = query2.where('postponedDate', isLessThan: endDate.add(const Duration(days: 1)));
-        }
-        if (meetingTypeFilter != null) {
-          query2 = query2.where('meetingType', isEqualTo: meetingTypeFilter.label);
+        final List<Future<QuerySnapshot>> postponedDateQueries = [];
+        for (final AppointmentStatus status
+            in AppointmentModel.statusesOnPostponedDate) {
+          Query query2 = _db
+              .collectionGroup('appointments')
+              .where('isDeleted', isNull:true );
+          query2 = query2.where('status', isEqualTo: status.label);
+          if (startDate != null) {
+            query2 = query2.where('postponedDate', isGreaterThanOrEqualTo: startDate);
+          }
+          if (endDate != null) {
+            query2 = query2.where('postponedDate', isLessThan: endDate.add(const Duration(days: 1)));
+          }
+          if (meetingTypeFilter != null) {
+            query2 = query2.where('meetingType', isEqualTo: meetingTypeFilter.label);
+          }
+          postponedDateQueries.add(query2.get());
         }
 
-        final snapshot2 = await query2.get();
-        for (final doc in snapshot2.docs) {
-          final appointment = AppointmentModel.fromDocument(doc);
-          // Add only if not already in map (avoid duplicates)
-          if (!appointmentsMap.containsKey(appointment.appointmentId)) {
-            appointmentsMap[appointment.appointmentId] = appointment;
+        for (final QuerySnapshot snapshot2
+            in await Future.wait(postponedDateQueries)) {
+          for (final doc in snapshot2.docs) {
+            final appointment = AppointmentModel.fromDocument(doc);
+            // Add only if not already in map (avoid duplicates)
+            if (!appointmentsMap.containsKey(appointment.appointmentId)) {
+              appointmentsMap[appointment.appointmentId] = appointment;
+            }
           }
         }
       }
@@ -513,7 +521,7 @@ class AppointmentManager extends ChangeNotifier {
   Future<Map<String, UserModel>> _fetchUsersByIds(Set<String> userIds) async {
     if (userIds.isEmpty) return const {};
 
-    final usersCollection = FirebaseFirestore.instance.collection('users');
+    final usersCollection = _db.collection('users');
     final ids = userIds.toList();
     final snapshots = await Future.wait(
       ids.map((id) => usersCollection.doc(id).get()),
@@ -547,12 +555,12 @@ class AppointmentManager extends ChangeNotifier {
     );
 
     final overlapping = dayAppointments.where((a) {
-      final effStart = a.calendarDateTime;
+      final effStart = a.effectiveDateTime;
       final effEnd = effStart.add(Duration(minutes: a.durationMinutes));
       // Half-open interval overlap test.
       return start.isBefore(effEnd) && effStart.isBefore(newEnd);
     }).toList()
-      ..sort((a, b) => a.calendarDateTime.compareTo(b.calendarDateTime));
+      ..sort((a, b) => a.effectiveDateTime.compareTo(b.effectiveDateTime));
 
     return overlapping;
   }

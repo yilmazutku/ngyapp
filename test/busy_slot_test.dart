@@ -113,23 +113,42 @@ void main() {
           durationMinutes: 30,
         );
 
-    test('calendarDateTime: ertelenmişse ertelendiği tarih, değilse kendi '
-        'tarihi', () {
-      expect(appointment(AppointmentStatus.scheduled).calendarDateTime,
+    test('effectiveDateTime: ertelenmişse ya da ertelendikten sonra '
+        'Yapıldı\'ya çekilmişse ertelendiği tarih, değilse kendi tarihi', () {
+      expect(appointment(AppointmentStatus.scheduled).effectiveDateTime,
           planned);
       expect(
           appointment(AppointmentStatus.postponed, postponedDate: postponedTo)
-              .calendarDateTime,
+              .effectiveDateTime,
           postponedTo);
-      expect(appointment(AppointmentStatus.postponed).calendarDateTime,
+      expect(appointment(AppointmentStatus.postponed).effectiveDateTime,
           planned,
           reason: 'yeni tarihi seçilmemiş erteleme');
       expect(
           appointment(AppointmentStatus.completed, postponedDate: postponedTo)
-              .calendarDateTime,
+              .effectiveDateTime,
+          postponedTo,
+          reason: 'ertelendiği tarihte yapılan randevu takvimde de orada '
+              'durur');
+      expect(appointment(AppointmentStatus.completed).effectiveDateTime,
+          planned);
+      expect(
+          appointment(AppointmentStatus.burned, postponedDate: postponedTo)
+              .effectiveDateTime,
           planned,
-          reason: 'takvim sayfası da Yapıldı randevuyu kendi tarihinde '
-              'gösteriyor');
+          reason: 'Yakıldı kendi tarihinde kalır');
+    });
+
+    test('BusySlot.ofAppointment: ertelendikten sonra Yapıldı\'ya çekilen '
+        'randevu ertelendiği saati doldurur, ilk saati boşaltır', () {
+      final AppointmentModel completed =
+          appointment(AppointmentStatus.completed, postponedDate: postponedTo);
+      expect(BusySlot.ofAppointment(completed).start, postponedTo);
+
+      final TimeslotManager manager = TimeslotManager();
+      expect(manager.isSlotBlockedByAppointment(planned, completed), isFalse);
+      expect(
+          manager.isSlotBlockedByAppointment(postponedTo, completed), isTrue);
     });
 
     test('BusySlot.ofAppointment ertelendiği saati doldurur, ilk saati '
@@ -229,6 +248,29 @@ void main() {
               'listede görünür');
     });
 
+    test('Saat Yönetimi: ertelendikten sonra Yapıldı\'ya çekilen randevu '
+        'ertelendiği saatte dolu, ilk saatinde boş görünür', () async {
+      await addAppointment('u6', 'g', at(day0, 12),
+          status: AppointmentStatus.completed,
+          postponedDate: at(day1, 16),
+          postponedBy: PostponeSource.user);
+      await setAdminSlots(day0, ['09:00', '12:00']);
+      await setAdminSlots(day1, ['10:00', '11:00', '15:00', '16:00']);
+      final TimeslotManager manager = TimeslotManager(db: db);
+
+      final Map<String, dynamic> heldDay =
+          await manager.fetchTimeslotDataForDate(day1);
+      expect(heldDay['bookedTimeSlots'],
+          unorderedEquals(<String>['10:00', '15:00', '16:00']));
+      final Map<String, List<AppointmentModel>> bySlot =
+          heldDay['appointmentsBySlot'] as Map<String, List<AppointmentModel>>;
+      expect(bySlot['16:00']!.single.appointmentId, 'g');
+
+      final Map<String, dynamic> firstDay =
+          await manager.fetchTimeslotDataForDate(day0);
+      expect(firstDay['bookedTimeSlots'], isEmpty);
+    });
+
     test('Saat Yönetimi: aynı kimlikli randevular farklı danışanlarda '
         'birbirini ezmez', () async {
       await addAppointment('u4', 'a', at(day1, 16));
@@ -286,6 +328,25 @@ void main() {
         const TimeOfDay(hour: 12, minute: 0),
         const TimeOfDay(hour: 17, minute: 0),
         const TimeOfDay(hour: 18, minute: 0),
+      ]);
+    });
+
+    test('Danışanın saat listesi: ertelendikten sonra Yapıldı\'ya çekilen '
+        'kendi randevusu ertelendiği saati doldurur, ilk saatini boşaltır',
+        () async {
+      await addAppointment('u7', 'h', at(day1, 12),
+          status: AppointmentStatus.completed,
+          postponedDate: at(day1, 13),
+          postponedBy: PostponeSource.user);
+      await setAdminSlots(day1, ['12:00', '13:00', '14:00']);
+
+      final List<TimeOfDay> available =
+          await TimeslotManager(db: db, currentUid: () => 'u7')
+              .getAvailableTimeSlotsForDate(day1);
+
+      expect(available, <TimeOfDay>[
+        const TimeOfDay(hour: 12, minute: 0),
+        const TimeOfDay(hour: 14, minute: 0),
       ]);
     });
   });

@@ -28,7 +28,7 @@ Future<bool> showOverlapWarningDialog(
             const Text('Bu saatte mevcut görüşme(ler) var:'),
             const SizedBox(height: 8),
             ...conflicts.map((a) {
-              final DateTime start = a.calendarDateTime;
+              final DateTime start = a.effectiveDateTime;
               final DateTime end =
                   start.add(Duration(minutes: a.durationMinutes));
               final String who = a.user?.fileLabel ?? '';

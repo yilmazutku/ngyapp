@@ -29,7 +29,7 @@ class BusySlot {
   }
 
   factory BusySlot.ofAppointment(AppointmentModel appointment) => BusySlot(
-        start: appointment.calendarDateTime,
+        start: appointment.effectiveDateTime,
         durationMinutes: appointment.durationMinutes,
       );
 

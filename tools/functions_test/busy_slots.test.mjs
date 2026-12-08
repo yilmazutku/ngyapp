@@ -244,6 +244,48 @@ check('P7 eşitlenen ayna ertelendiği tarihte',
     snap.exists && snap.data().appointmentDateTime.isEqual(T3) &&
     snap.data().durationMinutes === 45);
 
+// --- Ertelendikten sonra Yapıldı'ya çekilen randevu --------------------------
+await appointmentRef('c6', 'r1').set({userId: 'c6', appointmentDateTime: T1,
+  durationMinutes: 30, status: 'Planlandı'});
+await slotAt('c6', 'r1', T1);
+await appointmentRef('c6', 'r1').update({status: 'Ertelendi',
+  postponedDate: T3, postponedBy: 'user'});
+await slotAt('c6', 'r1', T3);
+await appointmentRef('c6', 'r1').update({status: 'Yapıldı'});
+await sleep(3000);
+snap = await slotRef('c6', 'r1').get();
+check('Y1 Planlandı → Ertelendi → Yapıldı: ayna ertelendiği tarihte kalır, ' +
+    'ilk tarihe dönmez',
+    snap.exists && snap.data().appointmentDateTime.isEqual(T3));
+
+await appointmentRef('c6', 'r2').set({userId: 'c6', appointmentDateTime: T2,
+  durationMinutes: 30, status: 'Ertelendi', postponedDate: T4,
+  postponedBy: 'user'});
+await slotAt('c6', 'r2', T4);
+await appointmentRef('c6', 'r2').update({status: 'Yapıldı'});
+await sleep(3000);
+snap = await slotRef('c6', 'r2').get();
+check('Y2 doğrudan Ertelendi eklenip Yapıldı: ayna ertelendiği tarihte kalır',
+    snap.exists && snap.data().appointmentDateTime.isEqual(T4));
+
+await appointmentRef('c6', 'r1').update({status: 'Yakıldı'});
+snap = await slotAt('c6', 'r1', T1);
+check('Y3 Yakıldı ilk tarihte durur',
+    snap.exists && snap.data().appointmentDateTime.isEqual(T1));
+
+await appointmentRef('c7', 's1').set({userId: 'c7', appointmentDateTime: T1,
+  durationMinutes: 30, status: 'Yapıldı', postponedDate: T3,
+  postponedBy: 'admin'});
+await slotAt('c7', 's1', T3);
+await slotRef('c7', 's1').set({appointmentDateTime: T1, durationMinutes: 30});
+res = await callBackfill(ADMIN_UID);
+check('Y4 eski işlevin ilk tarihe yazdığı Yapıldı aynası yalnızca o eşitlenir',
+    res.status === 200 && res.body.result.written === 1 &&
+    res.body.result.deleted === 0, JSON.stringify(res.body));
+snap = await slotRef('c7', 's1').get();
+check('Y5 eşitlenen ayna ertelendiği tarihte',
+    snap.exists && snap.data().appointmentDateTime.isEqual(T3));
+
 if (failures > 0) {
   console.error(`\n${failures} beklenti karşılanmadı`);
   process.exit(1);
