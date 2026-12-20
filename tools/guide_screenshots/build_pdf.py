@@ -1349,7 +1349,8 @@ def basic_story(guide):
             ('1', 'Not, danışanın satırında sarı kutuda görünür.'),
             ('2', 'Tarih girildiyse mor yazı çıkar: %s.' %
                   wait('o güne kadar hatırlatma yok')),
-            ('3', 'Danışan listede kalır, gün sayacı işlemeye devam eder.'),
+            ('3', 'Danışan Doküman Kontrol listesinde kalır, gün sayacı '
+                  'işlemeye devam eder.'),
         ])
     guide.shot_step(
         'dk_08_duzenleme_penceresi', 'Notu düzenleyin ya da silin',
@@ -1387,21 +1388,23 @@ def cases_story(guide):
     within = d.at(6)
     later = d.at(45)
     guide.para(
-        'Kan tahlili notuna <b>danışanın verdiği tarihi</b> girerseniz o '
-        'tarih dahil bu danışan için kan tahlili hatırlatması yapılmaz; '
-        'danışan listede kalır. Tarih geçince ne olacağı danışanın tahlil '
-        'durumuna göre değişir. Aşağıda önce örnekli bir özet tablo, sonra '
-        'her durum ayrı ayrı anlatılıyor.')
+        'Kan tahlili notuna <b>danışanın verdiği tarihi</b> girdiğinizde ne '
+        'olacağı danışanın tahlil durumuna göre değişir. Aşağıda önce örnekli '
+        'bir özet tablo, sonra her durum ayrı ayrı anlatılıyor.')
     guide.add(callout(bullets([
-        'Örneklerde bugün <b>%s</b>; danışan %s dedi ve nota <b>%s</b> '
-        'girildi.' % (d.long(d.today),
-                      q('%s günü tahlil yaptıracağım' % d.short(given)),
-                      d.long(given)),
+        'Örneklerde bugün <b>%s</b>; danışan tahlil için <b>%s</b> '
+        'tarihini verdi ve bu tarih nota girildi.' % (d.long(d.today),
+                                                      d.long(given)),
+        '<b>Liste</b>: Doküman Kontrol sayfasındaki danışan listesi '
+        '(Gecikmiş, Yaklaşan, Güncel… bölümleri). %s: danışan bu listede '
+        'görünmeye devam eder, gün sayacı (ör. %s) işler.' % (
+            q('Listede kalır'), q('13 gün geçti')),
         '<b>Bildirim</b>: Bildirimler › Sistem\'e saat 10:30\'da gelen kan '
         'tahlili hatırlatması; normalde son tahlilin 3 ayı dolmadan 1 gün '
         'önce ve 3 ayın dolduğu gün gelir.',
         '<b>Günlük liste</b>: ilk kan tahlilini yüklemeyen danışanları '
-        'gösteren her günkü %s bildirimi.' % missing,
+        'gösteren ve her gün Bildirimler › Sistem\'e gelen %s bildirimi; '
+        'Doküman Kontrol listesinden ayrıdır.' % missing,
     ]), background=NOTE_BG, border=NOTE_LINE,
         title='Tabloyu okumadan önce'))
     guide.add(Heading('Özet tablo', 0, style_name='group'), grid_table(
@@ -1411,10 +1414,10 @@ def cases_story(guide):
              'Tarih girmeden %s yazıldı: bildirimler eskisi gibi gelir.' %
              q('Bazı parametreler eksik')],
             ['2. Danışanın verdiği tarih girildi',
-             'O tarih dahil bildirim gelmez; danışan listede kalır.',
-             '%s dahil bu danışan için bildirim gelmez. Satırda mor %s '
-             'yazısı çıkar.' % (d.short(given), q(wait(
-                 'Verilen tarih: %s' % d.numeric(given))))],
+             'Tarihin ertesi gününe kadar bildirim gelmez; ertesi gün '
+             '10:30\'dan itibaren yeniden gelir. Danışan listede kalır.',
+             '%s dahil bildirim gelmez; tahlil yüklenmediyse %s 10:30\'dan '
+             'itibaren yeniden gelir.' % (d.short(given), d.short(resume))],
             ['3. Tahlilin 3 ayı zaten dolmuş (Gecikmiş)',
              'Tarih geçer ve tahlil yüklenmezse ertesi gün 10:30\'da %s '
              'bildirimi gelir.' % alert,
@@ -1433,9 +1436,10 @@ def cases_story(guide):
              '3 ayı %s doluyor. Bildirimler her zamanki gibi %s ve %s '
              'gelir.' % (d.on(later), d.short(d.at(44)), d.on(later))],
             ['6. Danışanın hiç kan tahlili yok',
-             'Tarih geçene kadar günlük listeye girmez.',
+             'Tarih geçene kadar günlük listeye girmez; Doküman Kontrol '
+             'listesinde görünmeye devam eder.',
              '%s dahil günlük listede görünmez. Tahlil yüklenmezse %s '
-             'listeye geri döner.' % (d.short(given), d.on(resume))],
+             'günlük listeye geri döner.' % (d.short(given), d.on(resume))],
             ['7. Tarih beklenirken kan tahlili eklendi',
              'Yeni tahlil: bekleyen bildirim iptal olur. 3 ayı dolmuş eski '
              'tahlil: bildirim tarihin ertesi gününe ertelenir.',
@@ -1459,20 +1463,22 @@ def cases_story(guide):
              'Tarih bugün kaldırıldı: 3 ayı %s dolan danışana %s ve %s yine '
              'bildirim gelir.' % (d.on(within), d.short(d.at(5)),
                                   d.on(within))],
-        ], [0.24, 0.36, 0.40], padding=3.5))
+        ], [0.24, 0.36, 0.40], padding=3))
 
     guide.group('Not ve tarih')
     guide.case(1, 'Yalnızca not yazıldı (tarih yok)', [
         'Not kaydedilir; kan tahlili hatırlatmaları hiç değişmez.',
-        'Danışan listede bulunduğu yerde kalır. Not yalnızca bilgi içindir.',
+        'Danışan Doküman Kontrol listesinde bulunduğu yerde kalır. Not '
+        'yalnızca bilgi içindir.',
     ], example=q('Bazı parametreler eksik (B12, D vitamini, ferritin).'),
         shot={'name': 'dk_16_farkli_durumlar',
               'crop': [205, 1136, 1075, 1220]})
     guide.case(2, 'Danışanın verdiği tarih girildi', [
-        'O tarih <b>dahil</b> bu danışan için kan tahlili hatırlatması '
-        'gelmez.',
-        'Danışan listeden çıkmaz: bulunduğu bölümde (ör. Gecikmiş) kalır, '
-        'gün sayacı işlemeye devam eder.',
+        'O tarih <b>dahil</b> bu danışan için kan tahlili bildirimi gelmez; '
+        'bildirimler tarihin <b>ertesi günü</b> 10:30\'dan itibaren yeniden '
+        'gelir.',
+        'Danışan Doküman Kontrol listesinden çıkmaz: bulunduğu bölümde (ör. '
+        'Gecikmiş) kalır, gün sayacı işlemeye devam eder.',
         'Satırda mor yazı çıkar: %s.' % wait(
             'Verilen tarih: %s · o güne kadar hatırlatma yok' %
             d.numeric(given)),
@@ -1520,11 +1526,13 @@ def cases_story(guide):
                    d.long(later), d.long(given), d.short(d.at(44)),
                    d.short(later)))
     guide.case(6, 'Danışanın hiç kan tahlili yok (ilk tahlil eksik)', [
-        'Verilen tarih dahil, her gün gelen %s listesine girmez.' % missing,
+        'Verilen tarih dahil günlük listeye (her gün gelen %s bildirimi) '
+        'girmez; Doküman Kontrol listesinde ise görünmeye devam eder.' %
+        missing,
         'Tarih geçtiği hâlde tahlil yüklenmediyse ertesi günden itibaren '
-        'listede yeniden yer alır.',
+        'günlük listede yeniden yer alır.',
         '<b>Kan Tahlili Test</b> sayfasındaki tarama önizlemesinde bu '
-        'danışanlar %s başlığı altında, listeye dönecekleri günle '
+        'danışanlar %s başlığı altında, günlük listeye dönecekleri günle '
         'görünür.' % q('Danışanın verdiği tarihi bekleyenler'),
     ], shot={'name': 'tarama_01_bekleyenler', 'crop': [16, 276, 704, 448],
              'max_scale': 0.6},
