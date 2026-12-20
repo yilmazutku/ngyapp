@@ -65,6 +65,8 @@ BADGE_R = 8.2
 
 MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz',
           'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık']
+LOCATIVE = ['ta', 'ta', 'ta', 'da', 'ta', 'da', 'da', 'ta', 'de', 'de', 'da',
+            'ta']
 
 
 def material_fonts_dir():
@@ -161,6 +163,10 @@ class Dates:
     @staticmethod
     def short(value):
         return '%02d %s' % (value.day, MONTHS[value.month - 1])
+
+    @staticmethod
+    def on(value):
+        return '%s\'%s' % (Dates.short(value), LOCATIVE[value.month - 1])
 
 
 def read_today(shots_dir):
@@ -329,7 +335,7 @@ def legend(marks, width):
     return table
 
 
-def grid_table(head, rows, widths):
+def grid_table(head, rows, widths, padding=5):
     table = Table([[Paragraph(text, STYLES['cellhead']) for text in head]] +
                   [[Paragraph(text, STYLES['cell']) for text in row]
                    for row in rows],
@@ -343,8 +349,8 @@ def grid_table(head, rows, widths):
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
         ('LEFTPADDING', (0, 0), (-1, -1), 6),
         ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-        ('TOPPADDING', (0, 0), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('TOPPADDING', (0, 0), (-1, -1), padding),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), padding),
     ]))
     return table
 
@@ -1302,12 +1308,12 @@ def basic_story(guide):
         'onu da girin: <b>o tarih dahil bu danışana kan tahlili hatırlatması '
         'yapılmaz</b>, danışan yine listede kalır. Notları yalnızca yönetici '
         'hesapları görür.' % (
-            q('Hatırlatma yapıldı, %s tarihinde kan tahlili yaptıracak' %
-              d.long(d.at(10))),
+            q('Hatırlatma yapıldı, %s kan tahlili yaptıracak' %
+              d.on(d.at(10))),
             q('Bazı parametreler eksik')))
     guide.shot_step(
         'dk_01_not_sutunu', '%s düğmesine basın' % q('Not ekle'),
-        section=True, crop=[205, 452, 1075, 765],
+        section=True, crop=[205, 452, 1075, 765], max_h=150,
         intro='Doküman Kontrol sayfasında %s düğmesine basın; danışanlar '
               'listelenir.' % q('Kan tahlillerini kontrol et'),
         marks=[
@@ -1316,8 +1322,18 @@ def basic_story(guide):
                   'Basınca not penceresi açılır.' % q('Not ekle')),
         ])
     guide.shot_step(
+        'detay_01_kart_not', 'Danışan sayfasından da yapılabilir',
+        section=True, side=True, side_w=0.42, pad=8,
+        marks=[
+            ('1', 'Danışanın <b>Detay</b> sekmesindeki Kan tahlili kartında '
+                  'not ve varsa danışanın verdiği tarih görünür.'),
+            ('2', 'Notu olmayan danışanda <b>Not ekle</b>, notu olanda '
+                  '<b>Düzenle</b> yazar; ikisi de aynı not penceresini '
+                  'açar.'),
+        ])
+    guide.shot_step(
         'dk_05b_not_ve_tarih', 'Notu yazın, isterseniz tarihi girin',
-        section=True, side=True, side_w=0.6, pad=6, max_h=330,
+        section=True, side=True, side_w=0.46, pad=6, max_h=330,
         marks=[
             ('1', 'Notu yazın (en fazla 500 karakter).'),
             ('2', '<b>Danışanın verdiği tarih</b> isteğe bağlıdır. Dokunun, '
@@ -1337,7 +1353,8 @@ def basic_story(guide):
         ])
     guide.shot_step(
         'dk_08_duzenleme_penceresi', 'Notu düzenleyin ya da silin',
-        section=True, side=True, pad=6, max_h=330, keys=('2', '3'),
+        section=True, side=True, side_w=0.46, pad=6, max_h=330,
+        keys=('2', '3'),
         intro='Sarı nota dokunun; pencere kayıtlı notla açılır.',
         marks=[
             ('1', 'Notu ya da tarihi değiştirip <b>Kaydet</b>\'e basın. '
@@ -1345,16 +1362,6 @@ def basic_story(guide):
                   'simgesine dokunun.'),
             ('2', '<b>Notu Sil</b>: onay penceresinde <b>Sil</b>\'e basın; '
                   'not ve tarih birlikte silinir.'),
-        ])
-    guide.shot_step(
-        'detay_01_kart_not', 'Danışan sayfasından da yapılabilir',
-        section=True, side=True, pad=8,
-        intro='Not, danışanın <b>Detay</b> sekmesindeki Kan tahlili '
-              'kartında da görünür.',
-        marks=[
-            ('1', 'Kan tahlili notu ve varsa danışanın verdiği tarih.'),
-            ('2', '<b>Düzenle</b> aynı pencereyi açar. Notu olmayan '
-                  'danışanda burada <b>Not ekle</b> yazar.'),
         ])
     guide.add(Spacer(1, 4), callout(bullets([
         'Tarih girerseniz o tarih dahil kan tahlili hatırlatması gelmez. '
@@ -1376,39 +1383,83 @@ def cases_story(guide):
     passed = lambda text: '<font color="%s">%s</font>' % (PASSED, text)
     alert = q('Kan tahlili için verilen tarih geçti')
     missing = q('Kan tahlili eksik danışanlar')
+    overdue = d.at(-13)
+    within = d.at(6)
+    later = d.at(45)
     guide.para(
-        'Kan tahlili notuna <b>danışanın verdiği tarihi</b> girdiğinizde o '
+        'Kan tahlili notuna <b>danışanın verdiği tarihi</b> girerseniz o '
         'tarih dahil bu danışan için kan tahlili hatırlatması yapılmaz; '
         'danışan listede kalır. Tarih geçince ne olacağı danışanın tahlil '
-        'durumuna göre değişir. Aşağıda önce kısa bir özet, sonra her durum '
-        'ayrı ayrı anlatılıyor. 3 ay hatırlatmaları saat 10:30\'da gelir; '
-        'örneklerdeki tarihler %s gününe göredir.' % d.long(d.today))
-    guide.add(Heading('Kısaca', 0, style_name='group'), grid_table(
-        ['Durum', 'Ne olur?'], [
-            ['1. Yalnızca not yazıldı', 'Hatırlatmalar değişmez.'],
+        'durumuna göre değişir. Aşağıda önce örnekli bir özet tablo, sonra '
+        'her durum ayrı ayrı anlatılıyor.')
+    guide.add(callout(bullets([
+        'Örneklerde bugün <b>%s</b>; danışan %s dedi ve nota <b>%s</b> '
+        'girildi.' % (d.long(d.today),
+                      q('%s günü tahlil yaptıracağım' % d.short(given)),
+                      d.long(given)),
+        '<b>Bildirim</b>: Bildirimler › Sistem\'e saat 10:30\'da gelen kan '
+        'tahlili hatırlatması; normalde son tahlilin 3 ayı dolmadan 1 gün '
+        'önce ve 3 ayın dolduğu gün gelir.',
+        '<b>Günlük liste</b>: ilk kan tahlilini yüklemeyen danışanları '
+        'gösteren her günkü %s bildirimi.' % missing,
+    ]), background=NOTE_BG, border=NOTE_LINE,
+        title='Tabloyu okumadan önce'))
+    guide.add(Heading('Özet tablo', 0, style_name='group'), grid_table(
+        ['Durum', 'Ne olur?', 'Örnek'], [
+            ['1. Yalnızca not yazıldı (tarih yok)',
+             'Hiçbir şey değişmez; not yalnızca bilgi içindir.',
+             'Tarih girmeden %s yazıldı: bildirimler eskisi gibi gelir.' %
+             q('Bazı parametreler eksik')],
             ['2. Danışanın verdiği tarih girildi',
-             'O tarih dahil kan tahlili hatırlatması gelmez; danışan '
-             'listede kalır.'],
-            ['3. Tahlilin 3 ayı zaten geçmiş',
-             'Tarih geçince tahlil yoksa ertesi gün 10:30\'da %s bildirimi '
-             'gelir.' % alert],
-            ['4. 3 ay, verilen tarihe kadar doluyor',
-             '1 gün kala ve 3 ay hatırlatmaları gelmez; yerine tarihin '
-             'ertesi günü 10:30\'da tek bildirim gelir.'],
-            ['5. 3 ay, verilen tarihten sonra doluyor',
-             'Değişiklik yok; hatırlatmalar normal günlerinde gelir.'],
-            ['6. Hiç kan tahlili yok',
-             'Tarih geçene kadar günlük %s listesine girmez.' % missing],
-            ['7. Tarih beklenirken tahlil eklendi',
-             'Yeni tahlil: ertelenen hatırlatma iptal olur. Eski tahlil: 3 '
-             'ay hatırlatması tarihin ertesi gününe ertelenir.'],
-            ['8. Verilen tarih geçti, tahlil yok',
-             'Yazı turuncu olur; hatırlatmalar ertesi gün yeniden başlar.'],
+             'O tarih dahil bildirim gelmez; danışan listede kalır.',
+             '%s dahil bu danışan için bildirim gelmez. Satırda mor %s '
+             'yazısı çıkar.' % (d.short(given), q(wait(
+                 'Verilen tarih: %s' % d.numeric(given))))],
+            ['3. Tahlilin 3 ayı zaten dolmuş (Gecikmiş)',
+             'Tarih geçer ve tahlil yüklenmezse ertesi gün 10:30\'da %s '
+             'bildirimi gelir.' % alert,
+             '3 ayı %s doldu. Tahlil yüklenmezse bildirim %s 10:30\'da '
+             'gelir.' % (d.on(overdue), d.short(resume))],
+            ['4. Tahlilin 3 ayı verilen tarihe kadar doluyor',
+             '3 ay dolmadan 1 gün önceki ve 3 ayın dolduğu günkü bildirimler '
+             'gelmez; yerine tarihin ertesi günü 10:30\'da tek bildirim '
+             'gelir.',
+             '3 ayı %s doluyor. %s ve %s bildirim gelmez; tahlil yüklenmezse '
+             'tek bildirim %s 10:30\'da gelir.' % (
+                 d.on(within), d.short(d.at(5)), d.on(within),
+                 d.short(resume))],
+            ['5. Tahlilin 3 ayı verilen tarihten sonra doluyor',
+             'Değişiklik olmaz; bildirimler normal günlerinde gelir.',
+             '3 ayı %s doluyor. Bildirimler her zamanki gibi %s ve %s '
+             'gelir.' % (d.on(later), d.short(d.at(44)), d.on(later))],
+            ['6. Danışanın hiç kan tahlili yok',
+             'Tarih geçene kadar günlük listeye girmez.',
+             '%s dahil günlük listede görünmez. Tahlil yüklenmezse %s '
+             'listeye geri döner.' % (d.short(given), d.on(resume))],
+            ['7. Tarih beklenirken kan tahlili eklendi',
+             'Yeni tahlil: bekleyen bildirim iptal olur. 3 ayı dolmuş eski '
+             'tahlil: bildirim tarihin ertesi gününe ertelenir.',
+             '%s yeni tahlil eklendi: %s gelecek bildirim iptal olur. %s '
+             'tarihli eski bir tahlil eklenseydi bildirim yine %s 10:30\'da '
+             'gelirdi.' % (d.on(d.at(8)), d.on(resume), d.short(d.at(-104)),
+                           d.short(resume))],
+            ['8. Verilen tarih geçti, tahlil hâlâ yok',
+             'Satırdaki yazı turuncu olur; bildirimler ertesi gün yeniden '
+             'başlar.',
+             '%s satırda turuncu %s yazısı çıkar; Durum 3 ve 4\'teki '
+             'bildirim o gün 10:30\'da gelir.' % (d.on(resume), q(passed(
+                 'Verilen tarih geçti: %s' % d.numeric(given))))],
             ['9. Tarih değiştirildi',
-             'Hatırlatmalar yeni tarihe göre yeniden kurulur.'],
+             'Bildirimler yeni tarihe göre yeniden kurulur.',
+             '%s yerine %s girildi: bildirim %s yerine %s 10:30\'da '
+             'gelir.' % (d.short(given), d.short(d.at(17)), d.short(resume),
+                         d.short(d.at(18)))],
             ['10. Tarih kaldırıldı ya da not silindi',
-             'Hatırlatmalar tarih hiç girilmemiş gibi normale döner.'],
-        ], [0.38, 0.62]))
+             'Bildirimler, tarih hiç girilmemiş gibi normale döner.',
+             'Tarih bugün kaldırıldı: 3 ayı %s dolan danışana %s ve %s yine '
+             'bildirim gelir.' % (d.on(within), d.short(d.at(5)),
+                                  d.on(within))],
+        ], [0.24, 0.36, 0.40], padding=3.5))
 
     guide.group('Not ve tarih')
     guide.case(1, 'Yalnızca not yazıldı (tarih yok)', [
@@ -1430,20 +1481,21 @@ def cases_story(guide):
     ], shot={'name': 'dk_07_satirda_not', 'crop': [205, 676, 1075, 792]})
 
     guide.group('Tarih beklenirken: danışanın tahlil durumuna göre')
-    guide.case(3, 'Tahlilin 3 ayı zaten geçmiş (Gecikmiş danışan)', [
+    guide.case(3, 'Tahlilin 3 ayı zaten dolmuş (Gecikmiş danışan)', [
         'Tarih boyunca hatırlatma gelmez.',
         'Tarih geçtiği hâlde tahlil yüklenmediyse <b>ertesi gün saat '
         '10:30\'da</b> Bildirimler › Sistem\'e %s bildirimi düşer.' % alert,
         '3 ay bildirimi daha önce gelmiş olsa da tarih geçince bir kez daha '
         'hatırlatılır; danışan unutulmaz.',
-    ], example='Tahlilin 3 ayı %s tarihinde doldu, danışan %s tarihini '
-               'verdi. Tahlil yüklenmediği için yandaki bildirim %s, saat '
-               '10:30\'da geldi.' % (d.long(d.at(-13)), d.long(d.at(-2)),
-                                    d.long(d.at(-1))),
+    ], example='Tahlilin 3 ayı %s tarihinde doldu. Tahlil yüklenmezse '
+               'bildirim %s, saat 10:30\'da gelir. Yandaki bildirimde '
+               'danışan %s tarihini vermişti; bildirim %s, saat 10:30\'da '
+               'geldi.' % (d.long(overdue), d.long(resume),
+                           d.long(d.at(-2)), d.long(d.at(-1))),
         shot={'name': 'zil_01_ertelenen_hatirlatma',
               'crop': [0, 168, 420, 308], 'max_h': 200},
         caption='Örnekteki bildirim (Bildirimler › Sistem)', side=True)
-    guide.case(4, '3 ay, verilen tarihe kadar doluyor', [
+    guide.case(4, 'Tahlilin 3 ayı verilen tarihe kadar doluyor', [
         '3 ay dolmadan 1 gün önceki ve 3 ayın dolduğu günkü hatırlatmalar '
         '<b>gelmez</b>.',
         'Bunların yerine, tahlil yüklenmediyse verilen tarihin ertesi günü '
@@ -1453,11 +1505,11 @@ def cases_story(guide):
     ], example='Tahlilin 3 ayı %s tarihinde doluyor, danışan %s tarihini '
                'verdi. %s ve %s günlerinde hatırlatma gelmez; tahlil '
                'yüklenmezse bildirim %s, saat 10:30\'da gelir.' % (
-                   d.long(d.at(6)), d.long(given), d.short(d.at(5)),
-                   d.short(d.at(6)), d.long(resume)),
+                   d.long(within), d.long(given), d.short(d.at(5)),
+                   d.short(within), d.long(resume)),
         shot={'name': 'dk_06_kaydedildi', 'max_scale': 0.42, 'pad': 0},
         caption='Kaydedince çıkan bilgi penceresi')
-    guide.case(5, '3 ay, verilen tarihten sonra doluyor', [
+    guide.case(5, 'Tahlilin 3 ayı verilen tarihten sonra doluyor', [
         'Değişiklik yok: hatırlatmalar normal günlerinde, 3 ay dolmadan 1 '
         'gün önce ve dolduğu gün saat 10:30\'da gelir.',
         'Tek istisna: 3 ay, verilen tarihin tam ertesi günü doluyorsa 1 gün '
@@ -1465,8 +1517,8 @@ def cases_story(guide):
         'hatırlatması normal gelir.',
     ], example='Tahlilin 3 ayı %s tarihinde doluyor, danışan %s tarihini '
                'verdi. Hatırlatmalar %s ve %s günlerinde normal gelir.' % (
-                   d.long(d.at(45)), d.long(given), d.short(d.at(44)),
-                   d.short(d.at(45))))
+                   d.long(later), d.long(given), d.short(d.at(44)),
+                   d.short(later)))
     guide.case(6, 'Danışanın hiç kan tahlili yok (ilk tahlil eksik)', [
         'Verilen tarih dahil, her gün gelen %s listesine girmez.' % missing,
         'Tarih geçtiği hâlde tahlil yüklenmediyse ertesi günden itibaren '
