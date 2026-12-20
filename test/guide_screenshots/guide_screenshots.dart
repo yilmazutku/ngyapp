@@ -859,6 +859,11 @@ void main() {
       '2': find.textContaining('dahil bu danışan için'),
       '3': _saveButton,
     });
+    await _shot(tester, 'dk_05b_not_ve_tarih', focus: _dialogBox, marks: {
+      '1': _inDialog(find.byType(TextField)),
+      '2': _dateTile(),
+      '3': _saveButton,
+    });
 
     await _save(tester);
     tester.view.physicalSize = const Size(860, 820) * 2;

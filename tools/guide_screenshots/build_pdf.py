@@ -35,8 +35,7 @@ from reportlab.platypus.tableofcontents import TableOfContents
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 DEFAULT_SHOTS = os.path.join(ROOT, 'build', 'guide_screenshots')
-DEFAULT_OUT = os.path.join(
-    ROOT, 'docs', 'kilavuz', 'kan-tahlili-notu-ve-sohbette-diyet.pdf')
+DEFAULT_OUT_DIR = os.path.join(ROOT, 'docs', 'kilavuz')
 
 PAGE_W, PAGE_H = A4
 MARGIN_X = 17 * mm
@@ -44,6 +43,7 @@ MARGIN_TOP = 20 * mm
 MARGIN_BOTTOM = 17 * mm
 CONTENT_W = PAGE_W - 2 * MARGIN_X
 COVER_BAND = 100 * mm
+BANNER = 36 * mm
 
 PURPLE = HexColor('#A16AEC')
 BAND = HexColor('#7B4BD1')
@@ -128,6 +128,18 @@ STYLES = {
                   leading=17, leftIndent=0),
     'center_small': style('center_small', fontSize=8.8, leading=12,
                           textColor=MUTED, alignment=TA_CENTER),
+    'step': style('step', fontName='Roboto-Bold', fontSize=13.5, leading=17,
+                  textColor=DEEP, spaceBefore=6, spaceAfter=5),
+    'group': style('group', fontName='Roboto-Bold', fontSize=12.5,
+                   leading=16, textColor=DEEP, spaceBefore=8, spaceAfter=6),
+    'case_title': style('case_title', fontName='Roboto-Bold',
+                        fontSize=10.8, leading=14, textColor=DEEP),
+    'case': style('case', fontSize=9.5, leading=13.3, leftIndent=11,
+                  bulletIndent=1, spaceAfter=2.5),
+    'example': style('example', fontSize=9.2, leading=12.8, textColor=MUTED,
+                     spaceBefore=2),
+    'caption': style('caption', fontSize=8.4, leading=11, textColor=MUTED,
+                     alignment=TA_CENTER, spaceBefore=3),
 }
 
 
@@ -146,6 +158,10 @@ class Dates:
     def numeric(value):
         return '%02d.%02d.%d' % (value.day, value.month, value.year)
 
+    @staticmethod
+    def short(value):
+        return '%02d %s' % (value.day, MONTHS[value.month - 1])
+
 
 def read_today(shots_dir):
     days = set()
@@ -162,11 +178,11 @@ def read_today(shots_dir):
     return datetime.strptime(today, '%Y-%m-%d').date()
 
 
-def draw_badge(canvas, cx, cy, label, r=BADGE_R):
+def draw_badge(canvas, cx, cy, label, r=BADGE_R, color=ACCENT):
     canvas.saveState()
     canvas.setFillColor(colors.white)
     canvas.circle(cx, cy, r + 1.5, stroke=0, fill=1)
-    canvas.setFillColor(ACCENT)
+    canvas.setFillColor(color)
     canvas.circle(cx, cy, r, stroke=0, fill=1)
     canvas.setFillColor(colors.white)
     canvas.setFont('Roboto-Bold', r * 1.18)
@@ -175,22 +191,24 @@ def draw_badge(canvas, cx, cy, label, r=BADGE_R):
 
 
 class Badge(Flowable):
-    def __init__(self, label, r=BADGE_R - 0.6):
+    def __init__(self, label, r=BADGE_R - 0.6, color=ACCENT):
         super().__init__()
         self.label = label
         self.r = r
+        self.color = color
 
     def wrap(self, available_width, available_height):
         return 2 * self.r + 4, 2 * self.r + 2
 
     def draw(self):
-        draw_badge(self.canv, self.r + 2, self.r + 0.5, self.label, self.r)
+        draw_badge(self.canv, self.r + 2, self.r + 0.5, self.label, self.r,
+                   self.color)
 
 
 class Shot(Flowable):
     def __init__(self, shots_dir, name, crop=None, pad=12, max_w=CONTENT_W,
                  max_h=400, max_scale=MAX_SCALE, show_marks=True,
-                 badges=None, label_offset=0, tight=()):
+                 badges=None, label_offset=0, tight=(), keys=None):
         super().__init__()
         self.show_marks = show_marks
         self.badges = badges or {}
@@ -213,7 +231,15 @@ class Shot(Flowable):
         self.width = crop_w * self.scale
         self.height = crop_h * self.scale
         self.marks = {}
-        for key, (left, top, right, bottom) in meta['marks'].items():
+        if not show_marks:
+            shown = []
+        elif keys:
+            shown = list(keys)
+        else:
+            shown = sorted(meta['marks'], key=int)
+        self.order = {key: index + 1 for index, key in enumerate(shown)}
+        for key in shown:
+            left, top, right, bottom = meta['marks'][key]
             if (left < crop[0] - 1 or top < crop[1] - 1 or
                     right > crop[2] + 1 or bottom > crop[3] + 1):
                 raise ValueError('%s: %s işareti kırpılan alanın dışında' %
@@ -238,7 +264,7 @@ class Shot(Flowable):
         self.image = ImageReader(buffer)
 
     def label(self, key):
-        return str(int(key) + self.label_offset)
+        return str(self.order[key] + self.label_offset)
 
     @property
     def labels(self):
@@ -265,7 +291,7 @@ class Shot(Flowable):
             return
         canvas.saveState()
         boxes = []
-        for key in sorted(self.marks, key=int):
+        for key in self.order:
             left, top, right, bottom = self.marks[key]
             pad_y = 1.2 if key in self.tight else 3
             x0 = max(1.2, left - 3)
@@ -303,6 +329,26 @@ def legend(marks, width):
     return table
 
 
+def grid_table(head, rows, widths):
+    table = Table([[Paragraph(text, STYLES['cellhead']) for text in head]] +
+                  [[Paragraph(text, STYLES['cell']) for text in row]
+                   for row in rows],
+                  colWidths=[CONTENT_W * width for width in widths],
+                  repeatRows=1)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), DEEP),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT]),
+        ('BOX', (0, 0), (-1, -1), 0.8, LINE),
+        ('INNERGRID', (0, 1), (-1, -1), 0.5, LINE),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    return table
+
+
 def callout(text, width=CONTENT_W, background=LIGHT, border=LINE, title=None):
     content = []
     if title:
@@ -333,8 +379,9 @@ def bullets(items, style_name='bullet'):
 
 
 class Heading(Paragraph):
-    def __init__(self, text, level, toc_text=None):
-        super().__init__(text, STYLES['h1' if level == 0 else 'h2'])
+    def __init__(self, text, level, toc_text=None, style_name=None):
+        super().__init__(
+            text, STYLES[style_name or ('h1' if level == 0 else 'h2')])
         self.level = level
         self.toc_text = toc_text or text
 
@@ -375,18 +422,54 @@ def draw_cover(canvas, doc):
     canvas.setFillAlpha(1)
     canvas.setFillColor(colors.white)
     canvas.setFont('Roboto-Bold', 10.5)
-    canvas.drawString(MARGIN_X, PAGE_H - 27 * mm, 'KULLANIM KILAVUZU')
+    canvas.drawString(MARGIN_X, PAGE_H - 27 * mm, doc.spec.label)
     canvas.setFont('Roboto-Bold', 31)
-    canvas.drawString(MARGIN_X, PAGE_H - 46 * mm, 'Kan Tahlili Notu')
-    canvas.drawString(MARGIN_X, PAGE_H - 59 * mm, 've Sohbette Diyet')
+    for index, line in enumerate(doc.spec.lines):
+        canvas.drawString(MARGIN_X, PAGE_H - (46 + 13 * index) * mm, line)
     canvas.setFont('Roboto', 13)
-    canvas.drawString(
-        MARGIN_X, PAGE_H - 72 * mm,
-        'Yeni özelliklerin ekran görüntüleriyle adım adım anlatımı')
+    canvas.drawString(MARGIN_X, PAGE_H - 72 * mm, doc.spec.subtitle)
     canvas.setFont('Roboto', 10)
-    canvas.drawString(MARGIN_X, PAGE_H - COVER_BAND + 11 * mm,
-                      'Yönetici (admin) ekranları için · %s %d' %
-                      (MONTHS[doc.dates.today.month - 1], doc.dates.today.year))
+    canvas.drawString(MARGIN_X, PAGE_H - COVER_BAND + 11 * mm, audience(doc))
+    canvas.restoreState()
+
+
+def audience(doc):
+    return 'Yönetici (admin) ekranları için · %s %d' % (
+        MONTHS[doc.dates.today.month - 1], doc.dates.today.year)
+
+
+def draw_banner(canvas, doc):
+    canvas.saveState()
+    canvas.setFillColor(BAND)
+    canvas.rect(0, PAGE_H - BANNER, PAGE_W, BANNER, stroke=0, fill=1)
+    band = canvas.beginPath()
+    band.rect(0, PAGE_H - BANNER, PAGE_W, BANNER)
+    canvas.clipPath(band, stroke=0, fill=0)
+    canvas.setFillColor(PURPLE)
+    canvas.setFillAlpha(0.55)
+    canvas.circle(PAGE_W - 20 * mm, PAGE_H - 4 * mm, 30 * mm, stroke=0, fill=1)
+    canvas.setFillAlpha(1)
+    canvas.setFillColor(colors.white)
+    canvas.setFont('Roboto-Bold', 9)
+    canvas.drawString(MARGIN_X, PAGE_H - 11 * mm, doc.spec.label)
+    canvas.setFont('Roboto-Bold', 22)
+    canvas.drawString(MARGIN_X, PAGE_H - 21.5 * mm, doc.spec.lines[0])
+    canvas.setFont('Roboto', 10.5)
+    canvas.drawString(MARGIN_X, PAGE_H - 28.5 * mm, doc.spec.subtitle)
+    canvas.setFont('Roboto', 8.5)
+    canvas.drawRightString(PAGE_W - MARGIN_X, PAGE_H - 11 * mm, audience(doc))
+    canvas.restoreState()
+    draw_footer(canvas, doc)
+
+
+def draw_footer(canvas, doc):
+    canvas.saveState()
+    canvas.setStrokeColor(LINE)
+    canvas.setLineWidth(0.7)
+    canvas.line(MARGIN_X, 11 * mm, PAGE_W - MARGIN_X, 11 * mm)
+    canvas.setFont('Roboto-Medium', 8.5)
+    canvas.setFillColor(MUTED)
+    canvas.drawRightString(PAGE_W - MARGIN_X, 7 * mm, str(doc.page))
     canvas.restoreState()
 
 
@@ -397,12 +480,9 @@ def draw_page(canvas, doc):
     canvas.line(MARGIN_X, PAGE_H - 13 * mm, PAGE_W - MARGIN_X, PAGE_H - 13 * mm)
     canvas.setFont('Roboto', 8)
     canvas.setFillColor(MUTED)
-    canvas.drawString(MARGIN_X, PAGE_H - 11 * mm,
-                      'Kan Tahlili Notu ve Sohbette Diyet · Kullanım Kılavuzu')
-    canvas.line(MARGIN_X, 11 * mm, PAGE_W - MARGIN_X, 11 * mm)
-    canvas.setFont('Roboto-Medium', 8.5)
-    canvas.drawRightString(PAGE_W - MARGIN_X, 7 * mm, str(doc.page))
+    canvas.drawString(MARGIN_X, PAGE_H - 11 * mm, doc.spec.title)
     canvas.restoreState()
+    draw_footer(canvas, doc)
 
 
 class Guide:
@@ -451,18 +531,26 @@ class Guide:
 
     def shot_step(self, name, title, marks=(), intro=None, after=None,
                   crop=None, pad=12, side=False, max_h=None, tip=None,
-                  max_scale=MAX_SCALE, badges=None, tight=()):
-        self.step += 1
+                  max_scale=MAX_SCALE, badges=None, tight=(), keys=None,
+                  section=False, side_w=0.5):
         items = self.pending
         self.pending = []
-        items.append(
-            Heading('%d.%d %s' % (self.section, self.step, title), 1))
+        if section:
+            self.section += 1
+            self.step = 0
+            items.append(Heading('%d. %s' % (self.section, title), 0,
+                                 style_name='step'))
+        else:
+            self.step += 1
+            items.append(
+                Heading('%d.%d %s' % (self.section, self.step, title), 1))
         if intro:
             items.append(Paragraph(intro, STYLES['body']))
         if side:
             shot = Shot(self.shots_dir, name, crop=crop, pad=pad,
-                        max_w=CONTENT_W * 0.5, max_h=max_h or 500,
-                        max_scale=max_scale, badges=badges, tight=tight)
+                        max_w=CONTENT_W * side_w, max_h=max_h or 500,
+                        max_scale=max_scale, badges=badges, tight=tight,
+                        keys=keys)
             right_w = CONTENT_W - shot.width - 16
             right = []
             if marks:
@@ -487,7 +575,7 @@ class Guide:
         else:
             shot = Shot(self.shots_dir, name, crop=crop, pad=pad,
                         max_h=max_h or 400, max_scale=max_scale,
-                        badges=badges, tight=tight)
+                        badges=badges, tight=tight, keys=keys)
             shot.hAlign = 'CENTER'
             items.append(Spacer(1, 3))
             items.append(shot)
@@ -545,12 +633,79 @@ class Guide:
             items.append(Paragraph(after, STYLES['legend']))
         self.add(KeepTogether(items))
 
+    def group(self, title):
+        self.flush()
+        self.pending = [Heading(title, 0, style_name='group')]
+
+    def case(self, number, title, lines, example=None, shot=None,
+             caption=None, side=False):
+        inner_w = CONTENT_W - 20
+        badge_w = 2 * BADGE_R + 8
+        header = Table([[Badge(str(number), color=BAND),
+                         Paragraph(title, STYLES['case_title'])]],
+                       colWidths=[badge_w, inner_w - badge_w])
+        header.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        text = bullets(lines, 'case')
+        if example:
+            text.append(Paragraph('<b>Örnek:</b> ' + example,
+                                  STYLES['example']))
+        content = [header, Spacer(1, 4)]
+        if shot:
+            figure_w = inner_w * 0.42 if side else inner_w
+            image = Shot(self.shots_dir, shot['name'], crop=shot.get('crop'),
+                         pad=shot.get('pad', 8), max_w=figure_w,
+                         max_h=shot.get('max_h', 260),
+                         max_scale=shot.get('max_scale', MAX_SCALE),
+                         show_marks=False)
+            image.hAlign = 'CENTER'
+            figure = [image]
+            if caption:
+                figure.append(Paragraph(caption, STYLES['caption']))
+            if side:
+                row = Table([[text, figure]],
+                            colWidths=[inner_w - figure_w - 12, figure_w + 12])
+                row.setStyle(TableStyle([
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                    ('LEFTPADDING', (1, 0), (1, 0), 12),
+                    ('TOPPADDING', (0, 0), (-1, -1), 0),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ]))
+                content.append(row)
+            else:
+                content += text + [Spacer(1, 6)] + figure
+        else:
+            content += text
+        card = Table([[content]], colWidths=[CONTENT_W])
+        card.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('BACKGROUND', (0, 0), (-1, -1), LIGHT),
+            ('BOX', (0, 0), (-1, -1), 0.8, LINE),
+            ('ROUNDEDCORNERS', [6, 6, 6, 6]),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 9),
+        ]))
+        items = self.pending
+        self.pending = []
+        items += [card, Spacer(1, 8)]
+        self.add(KeepTogether(items))
+
 
 def q(text):
     return '“%s”' % text
 
 
-def build_story(guide):
+def full_story(guide):
     d = guide.dates
     given = d.at(10)
     resume = d.at(11)
@@ -666,8 +821,6 @@ def build_story(guide):
         'bir nottur. Doküman Kontrol listesinde ve danışanın Detay '
         'sekmesinde görünür. <b>Notu yalnızca yönetici hesapları görür</b>; '
         'danışanın uygulamasında not yoktur.')
-    head = [Paragraph(t, S['cellhead']) for t in
-            ['Durum', 'NOT sütununda görünen', 'Kan tahlili hatırlatmaları']]
     rows = [
         ['Not yok',
          'Sütun boş; yalnızca soluk %s düğmesi' % q('Not ekle'),
@@ -686,21 +839,9 @@ def build_story(guide):
              d.numeric(mehmet_given)),
          'Normal akışına döndü'],
     ]
-    table = Table([head] + [[Paragraph(c, S['cell']) for c in row]
-                            for row in rows],
-                  colWidths=[CONTENT_W * 0.27, CONTENT_W * 0.43,
-                             CONTENT_W * 0.30], repeatRows=1)
-    table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), DEEP),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT]),
-        ('BOX', (0, 0), (-1, -1), 0.8, LINE),
-        ('INNERGRID', (0, 1), (-1, -1), 0.5, LINE),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('LEFTPADDING', (0, 0), (-1, -1), 6),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-        ('TOPPADDING', (0, 0), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-    ]))
+    table = grid_table(
+        ['Durum', 'NOT sütununda görünen', 'Kan tahlili hatırlatmaları'],
+        rows, [0.27, 0.43, 0.30])
     guide.add(Spacer(1, 4), table, Spacer(1, 10))
     guide.add(Paragraph('Bilmeniz gerekenler', style(
         'sub', fontName='Roboto-Bold', fontSize=11, leading=15,
@@ -1152,46 +1293,331 @@ def build_story(guide):
                                 Paragraph(answer, S['body'])]))
 
 
-def build(shots_dir, out_path):
-    register_fonts()
+def basic_story(guide):
+    d = guide.dates
+    wait = lambda text: '<font color="%s">%s</font>' % (WAIT, text)
+    guide.para(
+        'Doküman Kontrol listesindeki her danışana kısa bir not '
+        'yazabilirsiniz; örneğin %s ya da %s. Danışan bir tarih verdiyse '
+        'onu da girin: <b>o tarih dahil bu danışana kan tahlili hatırlatması '
+        'yapılmaz</b>, danışan yine listede kalır. Notları yalnızca yönetici '
+        'hesapları görür.' % (
+            q('Hatırlatma yapıldı, %s tarihinde kan tahlili yaptıracak' %
+              d.long(d.at(10))),
+            q('Bazı parametreler eksik')))
+    guide.shot_step(
+        'dk_01_not_sutunu', '%s düğmesine basın' % q('Not ekle'),
+        section=True, crop=[205, 452, 1075, 765],
+        intro='Doküman Kontrol sayfasında %s düğmesine basın; danışanlar '
+              'listelenir.' % q('Kan tahlillerini kontrol et'),
+        marks=[
+            ('1', '<b>NOT</b> sütunu: yazılan notlar burada görünür.'),
+            ('2', 'Notu olmayan danışanda yalnızca soluk %s düğmesi vardır. '
+                  'Basınca not penceresi açılır.' % q('Not ekle')),
+        ])
+    guide.shot_step(
+        'dk_05b_not_ve_tarih', 'Notu yazın, isterseniz tarihi girin',
+        section=True, side=True, side_w=0.6, pad=6, max_h=330,
+        marks=[
+            ('1', 'Notu yazın (en fazla 500 karakter).'),
+            ('2', '<b>Danışanın verdiği tarih</b> isteğe bağlıdır. Dokunun, '
+                  'tarihi yazın ya da takvimden seçin ve <b>Tamam</b>\'a '
+                  'basın. Altındaki mor kutu ne olacağını anlatır.'),
+            ('3', '<b>Kaydet</b>\'e basın. Çıkan bilgi penceresini '
+                  '<b>Tamam</b> ile kapatın.'),
+        ])
+    guide.shot_step(
+        'dk_07_satirda_not', 'Not listede görünür', section=True,
+        crop=[205, 676, 1075, 792],
+        marks=[
+            ('1', 'Not, danışanın satırında sarı kutuda görünür.'),
+            ('2', 'Tarih girildiyse mor yazı çıkar: %s.' %
+                  wait('o güne kadar hatırlatma yok')),
+            ('3', 'Danışan listede kalır, gün sayacı işlemeye devam eder.'),
+        ])
+    guide.shot_step(
+        'dk_08_duzenleme_penceresi', 'Notu düzenleyin ya da silin',
+        section=True, side=True, pad=6, max_h=330, keys=('2', '3'),
+        intro='Sarı nota dokunun; pencere kayıtlı notla açılır.',
+        marks=[
+            ('1', 'Notu ya da tarihi değiştirip <b>Kaydet</b>\'e basın. '
+                  'Tarihi kaldırmak için tarihin yanındaki <b>×</b> '
+                  'simgesine dokunun.'),
+            ('2', '<b>Notu Sil</b>: onay penceresinde <b>Sil</b>\'e basın; '
+                  'not ve tarih birlikte silinir.'),
+        ])
+    guide.shot_step(
+        'detay_01_kart_not', 'Danışan sayfasından da yapılabilir',
+        section=True, side=True, pad=8,
+        intro='Not, danışanın <b>Detay</b> sekmesindeki Kan tahlili '
+              'kartında da görünür.',
+        marks=[
+            ('1', 'Kan tahlili notu ve varsa danışanın verdiği tarih.'),
+            ('2', '<b>Düzenle</b> aynı pencereyi açar. Notu olmayan '
+                  'danışanda burada <b>Not ekle</b> yazar.'),
+        ])
+    guide.add(Spacer(1, 4), callout(bullets([
+        'Tarih girerseniz o tarih dahil kan tahlili hatırlatması gelmez. '
+        'Tarih geçtiği hâlde tahlil yüklenmediyse hatırlatmalar ertesi gün '
+        'yeniden başlar.',
+        'Tarih girmezseniz hatırlatmalar değişmez; not yalnızca bilgi '
+        'içindir.',
+        'Telefonda not, danışan adının altında görünür; kullanım aynıdır.',
+        'Hangi durumda ne olacağı %s kılavuzunda anlatılır.' %
+        q('Kan Tahlili Notu · Hangi durumda ne olur?'),
+    ]), background=NOTE_BG, border=NOTE_LINE, title='Bilmeniz gerekenler'))
+
+
+def cases_story(guide):
+    d = guide.dates
+    given = d.at(10)
+    resume = d.at(11)
+    wait = lambda text: '<font color="%s">%s</font>' % (WAIT, text)
+    passed = lambda text: '<font color="%s">%s</font>' % (PASSED, text)
+    alert = q('Kan tahlili için verilen tarih geçti')
+    missing = q('Kan tahlili eksik danışanlar')
+    guide.para(
+        'Kan tahlili notuna <b>danışanın verdiği tarihi</b> girdiğinizde o '
+        'tarih dahil bu danışan için kan tahlili hatırlatması yapılmaz; '
+        'danışan listede kalır. Tarih geçince ne olacağı danışanın tahlil '
+        'durumuna göre değişir. Aşağıda önce kısa bir özet, sonra her durum '
+        'ayrı ayrı anlatılıyor. 3 ay hatırlatmaları saat 10:30\'da gelir; '
+        'örneklerdeki tarihler %s gününe göredir.' % d.long(d.today))
+    guide.add(Heading('Kısaca', 0, style_name='group'), grid_table(
+        ['Durum', 'Ne olur?'], [
+            ['1. Yalnızca not yazıldı', 'Hatırlatmalar değişmez.'],
+            ['2. Danışanın verdiği tarih girildi',
+             'O tarih dahil kan tahlili hatırlatması gelmez; danışan '
+             'listede kalır.'],
+            ['3. Tahlilin 3 ayı zaten geçmiş',
+             'Tarih geçince tahlil yoksa ertesi gün 10:30\'da %s bildirimi '
+             'gelir.' % alert],
+            ['4. 3 ay, verilen tarihe kadar doluyor',
+             '1 gün kala ve 3 ay hatırlatmaları gelmez; yerine tarihin '
+             'ertesi günü 10:30\'da tek bildirim gelir.'],
+            ['5. 3 ay, verilen tarihten sonra doluyor',
+             'Değişiklik yok; hatırlatmalar normal günlerinde gelir.'],
+            ['6. Hiç kan tahlili yok',
+             'Tarih geçene kadar günlük %s listesine girmez.' % missing],
+            ['7. Tarih beklenirken tahlil eklendi',
+             'Yeni tahlil: ertelenen hatırlatma iptal olur. Eski tahlil: 3 '
+             'ay hatırlatması tarihin ertesi gününe ertelenir.'],
+            ['8. Verilen tarih geçti, tahlil yok',
+             'Yazı turuncu olur; hatırlatmalar ertesi gün yeniden başlar.'],
+            ['9. Tarih değiştirildi',
+             'Hatırlatmalar yeni tarihe göre yeniden kurulur.'],
+            ['10. Tarih kaldırıldı ya da not silindi',
+             'Hatırlatmalar tarih hiç girilmemiş gibi normale döner.'],
+        ], [0.38, 0.62]))
+
+    guide.group('Not ve tarih')
+    guide.case(1, 'Yalnızca not yazıldı (tarih yok)', [
+        'Not kaydedilir; kan tahlili hatırlatmaları hiç değişmez.',
+        'Danışan listede bulunduğu yerde kalır. Not yalnızca bilgi içindir.',
+    ], example=q('Bazı parametreler eksik (B12, D vitamini, ferritin).'),
+        shot={'name': 'dk_16_farkli_durumlar',
+              'crop': [205, 1136, 1075, 1220]})
+    guide.case(2, 'Danışanın verdiği tarih girildi', [
+        'O tarih <b>dahil</b> bu danışan için kan tahlili hatırlatması '
+        'gelmez.',
+        'Danışan listeden çıkmaz: bulunduğu bölümde (ör. Gecikmiş) kalır, '
+        'gün sayacı işlemeye devam eder.',
+        'Satırda mor yazı çıkar: %s.' % wait(
+            'Verilen tarih: %s · o güne kadar hatırlatma yok' %
+            d.numeric(given)),
+        'Tarih geçince ne olacağı danışanın tahlil durumuna göre değişir '
+        '(Durum 3–6).',
+    ], shot={'name': 'dk_07_satirda_not', 'crop': [205, 676, 1075, 792]})
+
+    guide.group('Tarih beklenirken: danışanın tahlil durumuna göre')
+    guide.case(3, 'Tahlilin 3 ayı zaten geçmiş (Gecikmiş danışan)', [
+        'Tarih boyunca hatırlatma gelmez.',
+        'Tarih geçtiği hâlde tahlil yüklenmediyse <b>ertesi gün saat '
+        '10:30\'da</b> Bildirimler › Sistem\'e %s bildirimi düşer.' % alert,
+        '3 ay bildirimi daha önce gelmiş olsa da tarih geçince bir kez daha '
+        'hatırlatılır; danışan unutulmaz.',
+    ], example='Tahlilin 3 ayı %s tarihinde doldu, danışan %s tarihini '
+               'verdi. Tahlil yüklenmediği için yandaki bildirim %s, saat '
+               '10:30\'da geldi.' % (d.long(d.at(-13)), d.long(d.at(-2)),
+                                    d.long(d.at(-1))),
+        shot={'name': 'zil_01_ertelenen_hatirlatma',
+              'crop': [0, 168, 420, 308], 'max_h': 200},
+        caption='Örnekteki bildirim (Bildirimler › Sistem)', side=True)
+    guide.case(4, '3 ay, verilen tarihe kadar doluyor', [
+        '3 ay dolmadan 1 gün önceki ve 3 ayın dolduğu günkü hatırlatmalar '
+        '<b>gelmez</b>.',
+        'Bunların yerine, tahlil yüklenmediyse verilen tarihin ertesi günü '
+        '10:30\'da tek bir %s bildirimi gelir.' % alert,
+        'Notu kaydedince çıkan bilgi penceresi hatırlatmanın ertelendiği '
+        'gün ve saati yazar.',
+    ], example='Tahlilin 3 ayı %s tarihinde doluyor, danışan %s tarihini '
+               'verdi. %s ve %s günlerinde hatırlatma gelmez; tahlil '
+               'yüklenmezse bildirim %s, saat 10:30\'da gelir.' % (
+                   d.long(d.at(6)), d.long(given), d.short(d.at(5)),
+                   d.short(d.at(6)), d.long(resume)),
+        shot={'name': 'dk_06_kaydedildi', 'max_scale': 0.42, 'pad': 0},
+        caption='Kaydedince çıkan bilgi penceresi')
+    guide.case(5, '3 ay, verilen tarihten sonra doluyor', [
+        'Değişiklik yok: hatırlatmalar normal günlerinde, 3 ay dolmadan 1 '
+        'gün önce ve dolduğu gün saat 10:30\'da gelir.',
+        'Tek istisna: 3 ay, verilen tarihin tam ertesi günü doluyorsa 1 gün '
+        'önceki hatırlatma verilen güne denk geldiği için gelmez; 3 ay '
+        'hatırlatması normal gelir.',
+    ], example='Tahlilin 3 ayı %s tarihinde doluyor, danışan %s tarihini '
+               'verdi. Hatırlatmalar %s ve %s günlerinde normal gelir.' % (
+                   d.long(d.at(45)), d.long(given), d.short(d.at(44)),
+                   d.short(d.at(45))))
+    guide.case(6, 'Danışanın hiç kan tahlili yok (ilk tahlil eksik)', [
+        'Verilen tarih dahil, her gün gelen %s listesine girmez.' % missing,
+        'Tarih geçtiği hâlde tahlil yüklenmediyse ertesi günden itibaren '
+        'listede yeniden yer alır.',
+        '<b>Kan Tahlili Test</b> sayfasındaki tarama önizlemesinde bu '
+        'danışanlar %s başlığı altında, listeye dönecekleri günle '
+        'görünür.' % q('Danışanın verdiği tarihi bekleyenler'),
+    ], shot={'name': 'tarama_01_bekleyenler', 'crop': [16, 276, 704, 448],
+             'max_scale': 0.6},
+        caption='Kan Tahlili Test sayfasında tarama önizlemesi')
+
+    guide.group('Tarih beklenirken ve sonrasında')
+    guide.case(7, 'Tarih beklenirken kan tahlili eklendi', [
+        '<b>Yeni bir tahlil</b> eklenirse (yüklenir ya da Dokümanlar\'dan '
+        'Kan Tahlili\'ne taşınırsa) ertelenen hatırlatma iptal olur. Danışan '
+        'Güncel bölümüne geçer; yeni tahlilin 3 ay hatırlatmaları her '
+        'zamanki gibi kurulur.',
+        '<b>3 ayı dolmuş eski bir tahlil</b> eklenirse hatırlatma hemen '
+        'gelmez, verilen tarihin ertesi günü 10:30\'a ertelenir. Yükleme ve '
+        'taşıma penceresindeki <b>Hatırlatmalar</b> kutusu bunu kaydetmeden '
+        'önce gösterir.',
+        'Not kendiliğinden silinmez; işiniz bitince silebilirsiniz.',
+    ], shot={'name': 'dok_01_hatirlatma_onizleme',
+             'crop': [276, 540, 824, 652], 'max_scale': 0.6},
+        caption='Eski bir tahlil taşınırken Hatırlatmalar kutusu')
+    guide.case(8, 'Verilen tarih geçti, tahlil hâlâ yok', [
+        'Tarihin ertesi günü satırdaki yazı turuncu olur: %s.' % passed(
+            'Verilen tarih geçti: %s · hatırlatmalar yeniden başladı' %
+            d.numeric(d.at(-4))),
+        'Hatırlatmalar yeniden başlar: 3 ayı dolmuş tahlil için Sistem '
+        'bildirimi (Durum 3 ve 4), ilk tahlili olmayan danışan için günlük '
+        'liste (Durum 6).',
+        'Not kendiliğinden silinmez. Danışanı yeniden arayıp notu '
+        'güncelleyebilir, yeni bir tarih girebilirsiniz.',
+    ], shot={'name': 'dk_16_farkli_durumlar',
+             'crop': [205, 506, 1075, 626]})
+
+    guide.group('Notu değiştirince')
+    guide.case(9, 'Tarih değiştirildi', [
+        'Hatırlatmalar yeni tarihe göre hemen yeniden kurulur; ertelenen '
+        'bildirim yeni tarihin ertesi gününe (10:30) kayar.',
+    ], example='Tarih %s yerine %s yapılırsa bildirim %s yerine %s, saat '
+               '10:30\'da gelir.' % (d.long(given), d.long(d.at(17)),
+                                     d.long(resume), d.long(d.at(18))))
+    guide.case(10, 'Tarih kaldırıldı ya da not silindi', [
+        'Ertelenen hatırlatma iptal olur; hatırlatmalar tarih hiç '
+        'girilmemiş gibi normal akışına döner.',
+        '3 ayı dolmuş ve bildirimi henüz gelmemiş bir tahlil varsa bildirim '
+        'hemen Sistem\'e düşer; daha önce geldiyse yeniden gelmez.',
+        'İlk tahlili olmayan danışan bir sonraki günlük listede yeniden yer '
+        'alır.',
+        'Not silinince satırda yeniden soluk %s düğmesi görünür.' %
+        q('Not ekle'),
+    ], shot={'name': 'dk_12_tarih_kaldirildi_bilgi', 'max_scale': 0.42,
+             'pad': 0},
+        caption='Tarih kaldırılınca çıkan bilgi penceresi')
+    guide.add(Spacer(1, 2), callout(bullets([
+        'Notları yalnızca yönetici hesapları görür; danışanın uygulamasında '
+        'not yoktur.',
+        'Paketi Aktif/Haftalık olmayan danışana kan tahlili hatırlatması '
+        'zaten kurulmaz; not bunu değiştirmez.',
+        'Not ve tarihin nasıl girildiği %s kılavuzunda anlatılır.' %
+        q('Kan Tahlili Notu · Kısa Kullanım Kılavuzu'),
+    ]), background=NOTE_BG, border=NOTE_LINE, title='Ayrıca'))
+
+
+class GuideSpec:
+    def __init__(self, file, title, label, lines, subtitle, story,
+                 compact=False):
+        self.file = file
+        self.title = title
+        self.label = label
+        self.lines = lines
+        self.subtitle = subtitle
+        self.story = story
+        self.compact = compact
+
+
+GUIDES = {
+    'tam': GuideSpec(
+        'kan-tahlili-notu-ve-sohbette-diyet.pdf',
+        'Kan Tahlili Notu ve Sohbette Diyet · Kullanım Kılavuzu',
+        'KULLANIM KILAVUZU', ['Kan Tahlili Notu', 've Sohbette Diyet'],
+        'Yeni özelliklerin ekran görüntüleriyle adım adım anlatımı',
+        full_story),
+    'kullanim': GuideSpec(
+        'kan-tahlili-notu-kullanim.pdf',
+        'Kan Tahlili Notu · Kısa Kullanım Kılavuzu',
+        'KISA KULLANIM KILAVUZU', ['Kan Tahlili Notu'],
+        'Doküman Kontrol\'de not yazma, tarih girme, düzenleme ve silme',
+        basic_story, compact=True),
+    'durumlar': GuideSpec(
+        'kan-tahlili-notu-durumlar.pdf',
+        'Kan Tahlili Notu · Hangi Durumda Ne Olur?',
+        'KAN TAHLİLİ NOTU', ['Hangi durumda ne olur?'],
+        'Notun ve danışanın verdiği tarihin hatırlatmalara etkisi',
+        cases_story, compact=True),
+}
+
+
+def frame(frame_id, height):
+    return Frame(MARGIN_X, MARGIN_BOTTOM, CONTENT_W, height, id=frame_id,
+                 leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+
+
+def build(spec, shots_dir, out_dir):
     dates = Dates(read_today(shots_dir))
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, spec.file)
     doc = GuideDoc(
-        out_path, pagesize=A4,
-        title='Kan Tahlili Notu ve Sohbette Diyet · Kullanım Kılavuzu',
-        author='NGY App', subject='Yeni özelliklerin kullanım kılavuzu',
-        leftMargin=MARGIN_X, rightMargin=MARGIN_X, topMargin=MARGIN_TOP,
-        bottomMargin=MARGIN_BOTTOM)
+        out_path, pagesize=A4, title=spec.title, author='NGY App',
+        subject=spec.subtitle, leftMargin=MARGIN_X, rightMargin=MARGIN_X,
+        topMargin=MARGIN_TOP, bottomMargin=MARGIN_BOTTOM)
     doc.dates = dates
-    cover_frame = Frame(MARGIN_X, MARGIN_BOTTOM, CONTENT_W,
-                        PAGE_H - COVER_BAND - MARGIN_BOTTOM - 10 * mm,
-                        id='cover', leftPadding=0, rightPadding=0,
-                        topPadding=0, bottomPadding=0)
-    page_frame = Frame(MARGIN_X, MARGIN_BOTTOM, CONTENT_W,
-                       PAGE_H - MARGIN_TOP - MARGIN_BOTTOM, id='page',
-                       leftPadding=0, rightPadding=0, topPadding=0,
-                       bottomPadding=0)
-    doc.addPageTemplates([
-        PageTemplate(id='cover', frames=[cover_frame], onPage=draw_cover),
-        PageTemplate(id='page', frames=[page_frame], onPage=draw_page),
-    ])
+    doc.spec = spec
+    if spec.compact:
+        first = PageTemplate(
+            id='first', onPage=draw_banner, frames=[frame(
+                'first', PAGE_H - BANNER - 8 * mm - MARGIN_BOTTOM)])
+    else:
+        first = PageTemplate(
+            id='cover', onPage=draw_cover, frames=[frame(
+                'cover', PAGE_H - COVER_BAND - MARGIN_BOTTOM - 10 * mm)])
+    doc.addPageTemplates([first, PageTemplate(
+        id='page', onPage=draw_page,
+        frames=[frame('page', PAGE_H - MARGIN_TOP - MARGIN_BOTTOM)])])
     guide = Guide(shots_dir, dates)
-    build_story(guide)
+    if spec.compact:
+        guide.add(NextPageTemplate('page'))
+    spec.story(guide)
     doc.multiBuild(guide.story)
     return out_path
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Kılavuz ekran görüntülerinden açıklamalı PDF üretir.')
+        description='Kılavuz ekran görüntülerinden açıklamalı PDF\'ler '
+                    'üretir.')
     parser.add_argument('--shots', default=DEFAULT_SHOTS)
-    parser.add_argument('--out', default=DEFAULT_OUT)
+    parser.add_argument('--out-dir', default=DEFAULT_OUT_DIR)
+    parser.add_argument('--guide', action='append', choices=list(GUIDES),
+                        help='Yalnızca bu kılavuzu üretir; birden çok kez '
+                             'verilebilir. Verilmezse hepsi üretilir.')
     args = parser.parse_args()
     if not os.path.isdir(args.shots):
         sys.exit('Ekran görüntüsü klasörü yok: %s\nÖnce flutter test '
                  'test/guide_screenshots/guide_screenshots.dart '
                  'çalıştırın.' % args.shots)
-    print(build(args.shots, args.out))
+    register_fonts()
+    for name in args.guide or list(GUIDES):
+        print(build(GUIDES[name], args.shots, args.out_dir))
 
 
 if __name__ == '__main__':
