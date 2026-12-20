@@ -3,7 +3,8 @@
 // yanıt ve öğün fotoğrafı alanları, ifade, "fotoğraf silindi", okundu işareti
 // ve yetkisiz erişim denemeleri; danışanın kendi kullanıcı dokümanına ve alt
 // koleksiyonlarına yaptığı yazımlar, yetki yükseltme denemeleri, randevu
-// gizliliği ve busySlots aynası. Kural değiştikten sonra çalıştırılır:
+// gizliliği, busySlots aynası ve yalnızca adminin gördüğü kan tahlili notları.
+// Kural değiştikten sonra çalıştırılır:
 //   cd tools/firestore_rules_test && npm install && npm test
 // Emülatör açıkken birden çok kural dosyası yan yana karşılaştırılabilir:
 //   node rules.test.mjs eski.rules ../../firestore.rules
@@ -284,6 +285,18 @@ async function run(rulesFile) {
   await check('M8 customer reads daily scan state', false, () => db('u1').collection('adminState').doc('bloodTests').get());
   await check('M9 customer changes own blood test mark', false, () => db('u1').collection('users').doc('u1').update({ isBloodTestPresent: false }));
   await check('M10 signed-out reads admin notifications', false, () => db(null).collection('adminNotifications').get());
+
+  const note = (by) => ({ text: '29 Aralık\'ta tahlil yaptıracak', waitUntil: TS.fromDate(new Date(Date.UTC(2026, 11, 29))), updatedAt: FV.serverTimestamp(), updatedBy: by });
+  await check('T1 admin writes blood test note (BloodTestProvider.saveNote)', true, () => db(ADMIN).collection('bloodTestNotes').doc('u1').set(note(ADMIN)));
+  await check('T2 second admin edits note', true, () => db(ADMIN2).collection('bloodTestNotes').doc('u1').set({ ...note(ADMIN2), waitUntil: null }));
+  await check('T3 admin lists notes (fetchNotes)', true, () => db(ADMIN).collection('bloodTestNotes').get());
+  await check('T4 admin reads one note (fetchNote)', true, () => db(ADMIN2).collection('bloodTestNotes').doc('u1').get());
+  await check('T5 customer reads own blood test note', false, () => db('u1').collection('bloodTestNotes').doc('u1').get());
+  await check('T6 customer lists blood test notes', false, () => db('u1').collection('bloodTestNotes').get());
+  await check('T7 customer writes own blood test note', false, () => db('u1').collection('bloodTestNotes').doc('u1').set(note('u1')));
+  await check('T8 customer deletes own blood test note', false, () => db('u1').collection('bloodTestNotes').doc('u1').delete());
+  await check('T9 signed-out reads blood test notes', false, () => db(null).collection('bloodTestNotes').get());
+  await check('T10 admin deletes note (deleteNote)', true, () => db(ADMIN).collection('bloodTestNotes').doc('u1').delete());
 
   await env.cleanup();
   return results;

@@ -14,12 +14,14 @@ class BloodTestScanPreview {
   final DateTime at;
   final List<NotificationCustomer> missing;
   final List<BloodTestScanWaiting> waiting;
+  final List<BloodTestScanWaiting> paused;
   final int unrecordedCount;
 
   const BloodTestScanPreview({
     required this.at,
     required this.missing,
     required this.waiting,
+    this.paused = const [],
     required this.unrecordedCount,
   });
 }

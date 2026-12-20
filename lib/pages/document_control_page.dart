@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../dialogs/blood_test_note_dialog.dart';
+import '../models/blood_test_note.dart';
 import '../models/blood_test_status.dart';
 import '../providers/blood_test_provider.dart';
 import '../utils/date_formatter.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/search_text.dart';
+import '../widgets/blood_test_note_view.dart';
 import '../widgets/filter_chip_group.dart';
 import '../widgets/home_button.dart';
+import '../widgets/labeled_action_button.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_note.dart';
 import 'customer_sum.dart';
@@ -99,6 +103,12 @@ class _DocumentControlPageState extends State<DocumentControlPage> {
     );
   }
 
+  Future<void> _editNote(BloodTestStatus status) => editBloodTestNote(
+        context,
+        userId: status.customer.userId,
+        customerName: status.customer.name,
+      );
+
   List<BloodTestStatus> _visible(BloodTestReport report) {
     final List<String> queryWords = searchWordsOf(_query);
     return [
@@ -180,7 +190,9 @@ class _DocumentControlPageState extends State<DocumentControlPage> {
                                 if (status.kind.group == group) status,
                             ],
                             now: report.checkedAt,
+                            noteOf: _bloodTests.noteOf,
                             onOpen: _openCustomer,
+                            onEditNote: _editNote,
                           ),
                   ],
                 ],
@@ -250,7 +262,10 @@ class _CheckCard extends StatelessWidget {
                         'tarihlerini kontrol eder. Üzerinden 3 ay geçen '
                         'tahliller ve eklenmesinin üzerinden 1 hafta geçtiği '
                         'hâlde ilk tahlili yüklenmeyen danışanlar en üstte '
-                        'listelenir.',
+                        'listelenir. Not sütununa her danışan için not '
+                        'yazabilirsiniz; danışanın verdiği tarihi de '
+                        'girerseniz o tarih dahil o danışan için kan '
+                        'tahlili hatırlatması yapılmaz.',
                         style: TextStyle(fontSize: 13.5, height: 1.35),
                       ),
                     ],
@@ -321,16 +336,29 @@ class _GroupSection extends StatelessWidget {
     required this.group,
     required this.statuses,
     required this.now,
+    required this.noteOf,
     required this.onOpen,
+    required this.onEditNote,
   });
+
+  static const double _wideBreakpoint = 680;
 
   final BloodTestStatusGroup group;
   final List<BloodTestStatus> statuses;
   final DateTime now;
+  final BloodTestNote? Function(String userId) noteOf;
   final ValueChanged<BloodTestStatus> onOpen;
+  final ValueChanged<BloodTestStatus> onEditNote;
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _build(constraints.maxWidth >= _wideBreakpoint),
+    );
+  }
+
+  Widget _build(bool wide) {
     final Color color = _groupColor(group);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -365,12 +393,19 @@ class _GroupSection extends StatelessWidget {
             ),
             child: Column(
               children: [
+                if (wide) ...[
+                  const _ColumnHeader(),
+                  const Divider(height: 1),
+                ],
                 for (int i = 0; i < statuses.length; i++) ...[
                   if (i > 0) const Divider(height: 1, indent: 64),
                   _StatusRow(
                     status: statuses[i],
                     now: now,
+                    note: noteOf(statuses[i].customer.userId),
+                    wide: wide,
                     onTap: () => onOpen(statuses[i]),
+                    onEditNote: () => onEditNote(statuses[i]),
                   ),
                 ],
               ],
@@ -382,16 +417,61 @@ class _GroupSection extends StatelessWidget {
   }
 }
 
+class _ColumnHeader extends StatelessWidget {
+  const _ColumnHeader();
+
+  static const String _customerLabel = 'DANIŞAN';
+  static const String _noteLabel = 'NOT';
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle style = TextStyle(
+      fontSize: 11.5,
+      letterSpacing: 0.8,
+      fontWeight: FontWeight.w800,
+      color: Colors.grey.shade600,
+    );
+    return Container(
+      color: Colors.grey.shade50,
+      padding: const EdgeInsets.fromLTRB(
+          _StatusRow.infoInset, 8, _StatusRow.trailingInset, 8),
+      child: Row(
+        children: [
+          Expanded(child: Text(_customerLabel, style: style)),
+          const SizedBox(width: _StatusRow.noteGap),
+          SizedBox(
+            width: _StatusRow.noteColumnWidth,
+            child: Text(_noteLabel, style: style),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _StatusRow extends StatelessWidget {
   const _StatusRow({
     required this.status,
     required this.now,
+    required this.note,
+    required this.wide,
     required this.onTap,
+    required this.onEditNote,
   });
+
+  static const double infoInset = 64;
+  static const double trailingInset = 32;
+  static const double noteGap = 16;
+  static const double noteColumnWidth = 280;
+  static const String _addNoteLabel = 'Not ekle';
+  static const String _editNoteTooltip = 'Notu düzenle';
 
   final BloodTestStatus status;
   final DateTime now;
+  final BloodTestNote? note;
+  final bool wide;
   final VoidCallback onTap;
+  final VoidCallback onEditNote;
 
   static String _date(DateTime? date) =>
       date == null ? '-' : DateFormatter.formatNumericDate(date);
@@ -424,6 +504,26 @@ class _StatusRow extends StatelessWidget {
       return days >= 0 ? 'Bugün doldu' : '${-days} gün geçti';
     }
     return days <= 0 ? 'Bugün doluyor' : '$days gün kaldı';
+  }
+
+  Widget _noteCell() {
+    final BloodTestNote? note = this.note;
+    if (note == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: LabeledActionButton(
+          icon: Icons.note_add_outlined,
+          label: _addNoteLabel,
+          dense: true,
+          foregroundColor: Colors.grey.shade600,
+          onPressed: onEditNote,
+        ),
+      );
+    }
+    return Tooltip(
+      message: _editNoteTooltip,
+      child: BloodTestNoteView(note: note, maxLines: 3, onTap: onEditNote),
+    );
   }
 
   @override
@@ -471,6 +571,10 @@ class _StatusRow extends StatelessWidget {
                       color: Colors.grey.shade700,
                     ),
                   ),
+                  if (!wide) ...[
+                    const SizedBox(height: 8),
+                    _noteCell(),
+                  ],
                 ],
               ),
             ),
@@ -491,6 +595,10 @@ class _StatusRow extends StatelessWidget {
                   ),
                 ),
               ),
+            ],
+            if (wide) ...[
+              const SizedBox(width: noteGap),
+              SizedBox(width: noteColumnWidth, child: _noteCell()),
             ],
             Icon(Icons.chevron_right_rounded, color: Colors.grey.shade400),
           ],

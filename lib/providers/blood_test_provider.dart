@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 
 import '../models/admin_notification.dart';
+import '../models/blood_test_note.dart';
 import '../models/blood_test_scan.dart';
 import '../models/blood_test_status.dart';
 import '../models/subs_model.dart';
 import '../models/test_attachment.dart';
 import '../models/user_model.dart';
+import '../utils/calendar_day.dart';
 import '../utils/date_formatter.dart';
 import '../utils/search_text.dart';
 import 'admin_notifications_provider.dart';
@@ -19,8 +22,10 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     required AdminNotificationsProvider notifications,
     FirebaseFirestore? db,
     Stream<String>? packageStatusChanges,
+    String? Function()? currentUid,
   })  : _notifications = notifications,
-        _dbOverride = db {
+        _dbOverride = db,
+        _currentUidOverride = currentUid {
     _packageStatusSubscription =
         packageStatusChanges?.listen(_onPackageStatusChanged);
   }
@@ -29,8 +34,13 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   final AdminNotificationsProvider _notifications;
   final FirebaseFirestore? _dbOverride;
+  final String? Function()? _currentUidOverride;
 
   FirebaseFirestore get _db => _dbOverride ?? FirebaseFirestore.instance;
+
+  String? get _currentUid => _currentUidOverride != null
+      ? _currentUidOverride()
+      : FirebaseAuth.instance.currentUser?.uid;
 
   static const int _checkConcurrency = 16;
 
@@ -64,6 +74,81 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
   DocumentReference<Map<String, dynamic>> get _stateDoc =>
       _db.collection(_stateCollection).doc(_stateDocId);
 
+  CollectionReference<Map<String, dynamic>> get _noteCollection =>
+      _db.collection(BloodTestNote.collection);
+
+  final Map<String, BloodTestNote> _notes = {};
+
+  BloodTestNote? noteOf(String userId) => _notes[userId];
+
+  Future<Map<String, BloodTestNote>> fetchNotes({
+    bool fromServer = false,
+  }) async {
+    final QuerySnapshot<Map<String, dynamic>> snapshot = await _noteCollection
+        .get(fromServer ? const GetOptions(source: Source.server) : null);
+    _notes
+      ..clear()
+      ..addAll({
+        for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
+            in snapshot.docs)
+          if (BloodTestNote.fromDocument(doc) case final BloodTestNote note)
+            doc.id: note,
+      });
+    notifyListeners();
+    return Map<String, BloodTestNote>.of(_notes);
+  }
+
+  Future<BloodTestNote?> fetchNote(String userId) async {
+    final BloodTestNote? note =
+        BloodTestNote.fromDocument(await _noteCollection.doc(userId).get());
+    _cacheNote(userId, note);
+    return note;
+  }
+
+  Future<BloodTestNote?> saveNote({
+    required String userId,
+    required String text,
+    DateTime? waitUntil,
+  }) async {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty && waitUntil == null) {
+      await deleteNote(userId);
+      return null;
+    }
+    final DateTime? day = waitUntil == null
+        ? null
+        : DateTime(waitUntil.year, waitUntil.month, waitUntil.day);
+    await _noteCollection.doc(userId).set({
+      BloodTestNote.textField: trimmed,
+      BloodTestNote.waitUntilField:
+          day == null ? null : calendarDayToTimestamp(day),
+      BloodTestNote.updatedAtField: FieldValue.serverTimestamp(),
+      BloodTestNote.updatedByField: _currentUid,
+    });
+    final BloodTestNote note = BloodTestNote(
+      userId: userId,
+      text: trimmed,
+      waitUntil: day,
+      updatedAt: DateTime.now(),
+    );
+    _cacheNote(userId, note);
+    return note;
+  }
+
+  Future<void> deleteNote(String userId) async {
+    await _noteCollection.doc(userId).delete();
+    _cacheNote(userId, null);
+  }
+
+  void _cacheNote(String userId, BloodTestNote? note) {
+    if (note == null) {
+      _notes.remove(userId);
+    } else {
+      _notes[userId] = note;
+    }
+    notifyListeners();
+  }
+
   Future<void> setBloodTestPresent({
     required String userId,
     required bool present,
@@ -77,12 +162,14 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     required String userName,
   }) async {
     final List<TestAttachment> bloodTests = await _bloodTestsOf(userId);
+    final BloodTestNote? note = await fetchNote(userId);
     final BloodTestReminderSync sync =
         await _notifications.syncBloodTestReminders(
       userId: userId,
       userName: userName,
       testDates: TestAttachment.reminderWishesOf(bloodTests),
       remindersAllowed: await hasActiveWeeklyPackage(userId),
+      pausedThrough: note?.waitUntil,
     );
     await setBloodTestPresent(userId: userId, present: sync.hasBloodTests);
     return sync;
@@ -227,6 +314,7 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     _owner = null;
     _scannedDay = null;
     _lastReport = null;
+    _notes.clear();
   }
 
   @override
@@ -296,7 +384,9 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
       }, SetOptions(merge: true));
     }
 
-    final List<NotificationCustomer> missing = await _fetchMissing(now);
+    final Map<String, BloodTestNote> notes = await fetchNotes(fromServer: true);
+    final List<NotificationCustomer> missing =
+        await _fetchMissing(now, notes);
     if (missing.isNotEmpty) {
       await _notifications.saveMissingBloodTestList(
         day: today,
@@ -391,18 +481,22 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<List<NotificationCustomer>> _fetchMissing(DateTime now) async {
+  Future<List<NotificationCustomer>> _fetchMissing(
+    DateTime now,
+    Map<String, BloodTestNote> notes,
+  ) async {
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _users
         .where(UserModel.bloodTestPresentField, isEqualTo: false)
         .get(const GetOptions(source: Source.server));
     final List<_CustomerRecord> candidates = [
       for (final _CustomerRecord record in _recordsOf(snapshot))
         if (isMissingBloodTest(
-          record.user,
-          createdAt: record.createdAt,
-          removalRequested: record.removalRequested,
-          now: now,
-        ))
+              record.user,
+              createdAt: record.createdAt,
+              removalRequested: record.removalRequested,
+              now: now,
+            ) &&
+            notes[record.user.userId]?.pausesRemindersOn(now) != true)
           record,
     ];
     final List<NotificationCustomer> missing = [
@@ -446,8 +540,10 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _users
         .where(_roleField, isEqualTo: _customerRole)
         .get(const GetOptions(source: Source.server));
+    final Map<String, BloodTestNote> notes = await fetchNotes(fromServer: true);
     final List<NotificationCustomer> missing = [];
     final List<BloodTestScanWaiting> waiting = [];
+    final List<BloodTestScanWaiting> paused = [];
     final List<_CustomerRecord> records = _recordsOf(snapshot);
     final int unrecordedCount = [
       for (final _CustomerRecord record in records)
@@ -470,16 +566,28 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
         createdAt: record.createdAt,
         removalRequested: record.removalRequested,
       )!;
+      final BloodTestNote? note = notes[user.userId];
       if (listedFrom.isAfter(at)) {
         waiting.add(BloodTestScanWaiting(
           customer: _notificationCustomerOf(user),
           listedFrom: listedFrom,
+        ));
+      } else if (note != null && note.pausesRemindersOn(at)) {
+        paused.add(BloodTestScanWaiting(
+          customer: _notificationCustomerOf(user),
+          listedFrom: note.remindersResumeOn!,
         ));
       } else {
         missing.add(_notificationCustomerOf(user));
       }
     }
     missing.sort((a, b) => compareSearchText(a.name, b.name));
+    paused.sort((a, b) {
+      final int byDate = a.listedFrom.compareTo(b.listedFrom);
+      return byDate != 0
+          ? byDate
+          : compareSearchText(a.customer.name, b.customer.name);
+    });
     waiting.sort((a, b) {
       final int byDate = a.listedFrom.compareTo(b.listedFrom);
       return byDate != 0
@@ -490,6 +598,7 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
       at: at,
       missing: missing,
       waiting: waiting,
+      paused: paused,
       unrecordedCount: unrecordedCount,
     );
   }
@@ -522,6 +631,7 @@ class BloodTestProvider extends ChangeNotifier with WidgetsBindingObserver {
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _users
         .where(_roleField, isEqualTo: _customerRole)
         .get(const GetOptions(source: Source.server));
+    await fetchNotes(fromServer: true);
     final List<_CustomerRecord> customers = [
       for (final _CustomerRecord record in _recordsOf(snapshot))
         if (!record.removalRequested &&

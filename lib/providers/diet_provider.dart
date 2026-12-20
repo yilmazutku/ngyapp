@@ -12,7 +12,43 @@ import '../utils/storage_upload.dart';
 /// Manages diet data for users
 /// Provides functionality for fetching, creating, updating, and deleting diet documents
 class DietProvider extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  DietProvider({FirebaseFirestore? db}) : _dbOverride = db;
+
+  final FirebaseFirestore? _dbOverride;
+
+  FirebaseFirestore get _firestore => _dbOverride ?? FirebaseFirestore.instance;
+
+  final Map<String, DietDocument?> _latestDiets = <String, DietDocument?>{};
+
+  CollectionReference<Map<String, dynamic>> _dietListsOf(String userId) =>
+      _firestore.collection('users').doc(userId).collection('dietLists');
+
+  Query<Map<String, dynamic>> _latestDietQuery(String userId) =>
+      _dietListsOf(userId).orderBy('uploadTime', descending: true).limit(1);
+
+  static DietDocument? _latestDietIn(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+    if (docs.isEmpty || docs.first.data()['subtitles'] == null) return null;
+    return DietDocument.fromSnapshot(docs.first);
+  }
+
+  bool hasLatestDiet(String userId) => _latestDiets.containsKey(userId);
+
+  DietDocument? latestDietOf(String userId) => _latestDiets[userId];
+
+  Stream<DietDocument?> watchLatestDiet(String userId) {
+    return _latestDietQuery(userId)
+        .snapshots()
+        .where((QuerySnapshot<Map<String, dynamic>> snapshot) =>
+            snapshot.docs.isNotEmpty || !snapshot.metadata.isFromCache)
+        .map((QuerySnapshot<Map<String, dynamic>> snapshot) {
+      final DietDocument? diet = _latestDietIn(snapshot.docs);
+      _latestDiets[userId] = diet;
+      return diet;
+    });
+  }
+
+  void _forgetLatestDiet(String userId) => _latestDiets.remove(userId);
 
   /// Returns true when any meal key or content line in [subtitles] contains
   /// the already-lower-cased [query]. Safe to call with a null map.
@@ -49,28 +85,9 @@ class DietProvider extends ChangeNotifier {
   ///
   /// @param userId The ID of the user whose latest diet to fetch
   Future<DietDocument?> fetchLatestDietDocument(String userId) async {
-    try {
-      final querySnapshot = await _firestore
-          .collection('users')
-          .doc(userId)
-          .collection('dietLists')
-          .orderBy('uploadTime', descending: true)
-          .limit(1)
-          .get();
-
-      if (querySnapshot.docs.isEmpty) {
-        return null;
-      }
-
-      final latestDoc = querySnapshot.docs.first;
-      if (latestDoc.data()['subtitles'] == null) {
-        return null;
-      }
-
-      return DietDocument.fromSnapshot(latestDoc);
-    } catch (e) {
-      rethrow;
-    }
+    final QuerySnapshot<Map<String, dynamic>> querySnapshot =
+        await _latestDietQuery(userId).get();
+    return _latestDietIn(querySnapshot.docs);
   }
 
   /// Fetches diet documents for a specific user
@@ -372,6 +389,7 @@ class DietProvider extends ChangeNotifier {
       }
 
       await docRef.delete();
+      _forgetLatestDiet(userId);
       notifyListeners();
     } catch (e) {
       rethrow;
@@ -453,6 +471,7 @@ class DietProvider extends ChangeNotifier {
           .collection('dietLists')
           .add(dietData);
 
+      _forgetLatestDiet(userId);
       notifyListeners();
       return docRef.id;
     } catch (e) {
@@ -521,6 +540,7 @@ class DietProvider extends ChangeNotifier {
           .doc(docId)
           .update(updatedData);
 
+      _forgetLatestDiet(userId);
       notifyListeners();
       return true;
     } catch (e) {
@@ -589,6 +609,7 @@ class DietProvider extends ChangeNotifier {
           .collection('dietLists')
           .add(dietData);
 
+      _forgetLatestDiet(userId);
       notifyListeners();
       return docRef.id;
     } catch (e) {

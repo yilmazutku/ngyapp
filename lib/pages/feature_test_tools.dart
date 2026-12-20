@@ -1072,6 +1072,20 @@ class _ScanPreviewState extends State<_ScanPreview> {
                   '${DateFormatter.formatNumericDate(waiting.listedFrom)}'),
             ),
         ],
+        if (preview.paused.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Danışanın verdiği tarihi bekleyenler (${preview.paused.length})',
+            style: heading,
+          ),
+          const SizedBox(height: 4),
+          for (final BloodTestScanWaiting paused in preview.paused)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: _ToolHint('${paused.customer.name} · listeye dönüş: '
+                  '${DateFormatter.formatNumericDate(paused.listedFrom)}'),
+            ),
+        ],
         if (preview.unrecordedCount > 0) ...[
           const SizedBox(height: 10),
           _ToolHint('${preview.unrecordedCount} danışanda kan tahlili seçimi '

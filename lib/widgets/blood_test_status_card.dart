@@ -7,9 +7,10 @@ import '../utils/date_formatter.dart';
 import 'inline_note.dart';
 
 class BloodTestStatusCard extends StatefulWidget {
-  const BloodTestStatusCard({super.key, required this.userId});
+  const BloodTestStatusCard({super.key, required this.userId, this.footer});
 
   final String userId;
+  final Widget? footer;
 
   @override
   State<BloodTestStatusCard> createState() => _BloodTestStatusCardState();
@@ -211,6 +212,8 @@ class _BloodTestStatusCardState extends State<BloodTestStatusCard> {
     required Widget? status,
     required List<Widget> details,
   }) {
+    final Widget? footer = widget.footer;
+    final List<Widget> rows = footer == null ? details : [...details, footer];
     return Card(
       elevation: 2,
       margin: const EdgeInsets.only(bottom: 8),
@@ -243,12 +246,12 @@ class _BloodTestStatusCardState extends State<BloodTestStatusCard> {
                 if (status != null) status,
               ],
             ),
-            if (details.isNotEmpty)
+            if (rows.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(left: _contentIndent, top: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: details,
+                  children: rows,
                 ),
               ),
           ],
