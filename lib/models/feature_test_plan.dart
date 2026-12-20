@@ -260,6 +260,16 @@ const List<FeatureTestSection> featureTestSections = [
         'Danışanın son kan tahlilini silin ya da Diğer\'e taşıyın.',
         'Soru sorulmaz; bilgi mesajı Kan Tahlili sekmesinde dosya kalmadığını söyler. Detay\'daki "Kan tahlili" kartı kırmızı "Yüklü değil" olur.',
       ),
+      FeatureTestStep(
+        'kan.bekle',
+        'Hatırlatmalı tahlilinin 3 ayı henüz dolmamış bir danışana Doküman Kontrol\'den not yazıp "Danışanın verdiği tarih"e 3 ayın dolacağı günden sonraki bir tarihi girin; "Bekleyen hatırlatmalar"da danışanı seçin.',
+        'Bilgi mesajı 3 ay hatırlatmasının verilen tarihin ertesi günü 10:30\'a ertelendiğini söyler. Listede yalnızca o saatte "Kan tahlili için verilen tarih geçti" bekler; 1 gün kala hatırlatması kurulmaz. Notun tarihi kaldırılınca hatırlatmalar eski günlerine döner.',
+      ),
+      FeatureTestStep(
+        'kan.bekleyukle',
+        'Verilen tarihi süren bir danışana, tarihi 3 aydan eski bir kan tahlilini hatırlatıcı açık yükleyin.',
+        'Pencerede danışanın verdiği tarih dahil hatırlatma yapılmayacağı ve hatırlatmanın o tarihin ertesi günü 10:30\'da düşeceği yazar; Sistem sekmesine hemen bir şey düşmez.',
+      ),
     ],
     shortcuts: [
       FeatureTestShortcut.openUsers,
@@ -300,6 +310,46 @@ const List<FeatureTestSection> featureTestSections = [
         'dokuman.yukle',
         'Gecikmiş bir danışana bugünün tarihiyle kan tahlili yükleyip yeniden kontrol edin.',
         'Danışan "Güncel"e geçer; 3 ayın dolacağı tarih ve kalan gün yazar.',
+      ),
+      FeatureTestStep(
+        'dokuman.notsutun',
+        'Kontrolden sonra listenin "NOT" sütununa bakın.',
+        'Notu olmayan danışanlarda sütun boştur, yalnızca soluk "Not ekle" düğmesi durur; not her danışana (gecikmiş, yaklaşan, güncel) eklenebilir.',
+      ),
+      FeatureTestStep(
+        'dokuman.notekle',
+        'Bir danışanın "Not ekle"sine basın, "Hatırlatma yapıldı, 29 Aralık\'ta kan tahlili yaptıracak." gibi bir not yazın; tarih girmeden Kaydet\'e basın.',
+        '"Kan Tahlili Notu" penceresinde not yazılmadan Kaydet pasiftir. Kaydedince not sarı kutuda satırın NOT sütununda görünür; danışan bulunduğu grupta kalır.',
+      ),
+      FeatureTestStep(
+        'dokuman.nottarih',
+        'Sarı nota basın, "Danışanın verdiği tarih"e ileri bir tarih yazın ve kaydedin.',
+        'Pencerede o tarih dahil hatırlatma yapılmayacağı ve tahlil yüklenmezse hatırlatmaların ertesi gün yeniden başlayacağı yazar. Notun altında mor "Verilen tarih: GG.AA.YYYY · o güne kadar hatırlatma yok" görünür; danışan Gecikmiş listesinde kalmaya devam eder.',
+      ),
+      FeatureTestStep(
+        'dokuman.notduzenle',
+        'Notu açıp metnini değiştirin ve kaydedin; sonra yeniden açıp tarihin yanındaki çarpıya basarak tarihi kaldırın ve kaydedin.',
+        'Pencerede "Son düzenleme" zamanı yazar; not güncellenir. Tarih kaldırılınca bilgi mesajı hatırlatmaların normal akışına döndüğünü söyler ve mor satır kalkar.',
+      ),
+      FeatureTestStep(
+        'dokuman.notgecti',
+        'Verilen tarihi geçmiş bir notu olan danışana bakın (zaman makinesiyle ya da bir gün sonra).',
+        'Notun altında turuncu "Verilen tarih geçti: GG.AA.YYYY · hatırlatmalar yeniden başladı" yazar.',
+      ),
+      FeatureTestStep(
+        'dokuman.notsil',
+        'Notu açıp "Notu Sil"e basın ve onaylayın.',
+        'Silmeden önce onay sorulur; silince satırın NOT sütunu boşalır.',
+      ),
+      FeatureTestStep(
+        'dokuman.nottelefon',
+        'Telefonda (dar ekranda) Doküman Kontrol\'e bakın.',
+        'Sütun başlıkları görünmez; not danışan adının altında durur.',
+      ),
+      FeatureTestStep(
+        'dokuman.notdetay',
+        'Notu olan danışanın Detay sekmesindeki "Kan tahlili" kartına bakın.',
+        'Kartın altında "Kan tahlili notu" başlığıyla aynı not görünür; "Düzenle" ile oradan da değiştirilir ya da silinir, notu yoksa "Not ekle" durur.',
       ),
     ],
     shortcuts: [
@@ -344,6 +394,11 @@ const List<FeatureTestSection> featureTestSections = [
         'tarama.eski',
         'Bu güncellemeden önce Detay\'da elle "Evet" yapılmış ama Kan Tahlili sekmesinde dosyası olmayan bir danışana, güncellemeden sonraki ilk günlük taramadan sonra bakın.',
         'Detay\'da "Yüklü değil" yazar ve 1 haftası dolduysa eksik listesinde görünür (ilk tarama eski elle seçimleri bir kez dosyalara göre düzeltir).',
+      ),
+      FeatureTestStep(
+        'tarama.not',
+        'Listeye giren bir danışana Doküman Kontrol\'den ileri bir "Danışanın verdiği tarih"le not girip önizlemeyi yenileyin; sonra önizleme gününü verilen tarihin ertesi günü yapın.',
+        'Danışan listeden çıkar, "Danışanın verdiği tarihi bekleyenler" altında "listeye dönüş" tarihiyle görünür; verilen tarihin ertesi günü için yeniden listededir. Doküman Kontrol\'de ise her zaman görünür.',
       ),
       FeatureTestStep(
         'tarama.bana',
@@ -602,6 +657,47 @@ const List<FeatureTestSection> featureTestSections = [
       FeatureTestShortcut.openAppointments,
     ],
     tools: [FeatureTestTool.birthdayPreview],
+  ),
+  FeatureTestSection(
+    id: 'diyet',
+    title: 'Sohbette Diyet',
+    icon: Icons.restaurant_menu_rounded,
+    color: Color(0xFF6A1B9A),
+    note:
+        'Diyet, dosya indirilmeden doğrudan kayıtlı diyetten gösterilir; danışanın Planım\'da gördüğü görünümün aynısıdır.',
+    steps: [
+      FeatureTestStep(
+        'diyet.dugme',
+        'Tüm Sohbetler\'den bir danışanın sohbetini açın.',
+        'Sağ üstte "Diyet" düğmesi görünür. Danışanın kendi uygulamasındaki sohbette bu düğme yoktur.',
+      ),
+      FeatureTestStep(
+        'diyet.panel',
+        'Bilgisayarda ya da yatay iPad\'de "Diyet"e basın.',
+        'Danışanın en son yüklenen diyeti sohbetin sağında açılır; diyetin adı ve yüklenme zamanı yazar. Sohbet solda görünür kalır, mesaj yazılabilir. Öğüne basınca içeriği açılır.',
+      ),
+      FeatureTestStep(
+        'diyet.kapat',
+        '"Diyet"e ya da panelin çarpısına basın, sonra yeniden açın.',
+        'Panel kapanır; yeniden açınca diyet beklemeden görünür.',
+      ),
+      FeatureTestStep(
+        'diyet.telefon',
+        'Telefonda (ya da dikey iPad\'de) "Diyet"e basın.',
+        'Diyet alttan açılan pencerede görünür; çarpıya basınca ya da aşağı kaydırınca kapanır ve sohbete dönülür.',
+      ),
+      FeatureTestStep(
+        'diyet.yeni',
+        'Panel açıkken başka bir cihazdan bu danışana yeni diyet yükleyin.',
+        'Panel kendiliğinden yeni diyete geçer.',
+      ),
+      FeatureTestStep(
+        'diyet.bos',
+        'Diyeti olmayan bir danışanın sohbetinde "Diyet"e basın.',
+        '"Bu danışana henüz diyet yüklenmemiş." yazar.',
+      ),
+    ],
+    shortcuts: [FeatureTestShortcut.openChats],
   ),
   FeatureTestSection(
     id: 'enter',

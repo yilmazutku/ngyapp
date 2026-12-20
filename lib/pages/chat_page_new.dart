@@ -19,6 +19,7 @@ import 'package:ngy_app/models/pending_upload.dart';
 import 'package:ngy_app/models/user_model.dart';
 import 'package:ngy_app/providers/meal_state_and_upload_manager.dart';
 import 'package:ngy_app/widgets/chat/chat_bubble_style.dart';
+import 'package:ngy_app/widgets/chat/chat_diet_panel.dart';
 import 'package:ngy_app/widgets/chat/chat_date_separator.dart';
 import 'package:ngy_app/widgets/chat/chat_input_keys.dart';
 import 'package:ngy_app/widgets/chat/history_edge.dart';
@@ -28,6 +29,7 @@ import 'package:ngy_app/widgets/chat/message_reply_quote.dart';
 import 'package:ngy_app/widgets/chat/pending_upload_bubble.dart';
 import 'package:ngy_app/widgets/full_screen_image_page.dart';
 import 'package:ngy_app/widgets/inline_note.dart';
+import 'package:ngy_app/widgets/labeled_action_button.dart';
 import 'package:ngy_app/widgets/meal_image_card.dart';
 import 'package:ngy_app/widgets/meal_thumbnail_image.dart';
 import 'package:ngy_app/widgets/camera_capture_page.dart';
@@ -181,6 +183,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   static const String _viewerReactErrorText =
       'İfade kaydedilemedi. Lütfen tekrar deneyin.';
   static const String _deleteChatLabel = 'Sohbeti Sil';
+  static const String _dietLabel = 'Diyet';
+  static const String _showDietTooltip = 'Diyeti göster';
+  static const String _hideDietTooltip = 'Diyeti gizle';
+  static const double _dietPanelBreakpoint = 960;
+  static const double _dietPanelWidthFactor = 0.36;
+  static const double _dietPanelMinWidth = 360;
+  static const double _dietPanelMaxWidth = 440;
 
   /// Kullanıcı en yeni mesajdan bu kadar yukarı kaydırınca "En yeniye git"
   /// düğmesi görünür.
@@ -272,6 +281,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Admin başlığındaki danışanın adı; alıntılarda danışanın mesajlarının
   /// sahibi olarak yazar.
   String? _clientName;
+
+  bool _dietPanelOpen = false;
 
   /// Öğün seçicinin seçenekleri; seçici ilk açıldığında bir kez okunur (bkz.
   /// [_loadMealChoices]).
@@ -1597,6 +1608,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final bool dietPanelShown =
+        _showsUserTitle && _dietPanelOpen && _dietPanelFits(context);
+    final double dietPanelWidth = (MediaQuery.sizeOf(context).width *
+            _dietPanelWidthFactor)
+        .clamp(_dietPanelMinWidth, _dietPanelMaxWidth);
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
@@ -1614,6 +1630,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               )
             : const Text(PushNotificationReference.chatAdminToUserTitle),
         actions: [
+          if (_showsUserTitle)
+            LabeledActionButton(
+              icon: Icons.restaurant_menu_rounded,
+              label: _dietLabel,
+              tooltip: dietPanelShown ? _hideDietTooltip : _showDietTooltip,
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.deepPurple,
+              onPressed: _toggleDiet,
+            ),
           // Silme gibi geri alınamayan işlem menüde durur: başlıkta
           // yanlışlıkla basılmasın. Silmeden önce onay alınır.
           if (_isOfficeSide)
@@ -1646,72 +1671,91 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
         ],
       ),
-      body: Column(
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Messages list - uses cached stream, doesn't rebuild on ChatManager
-          // changes; yalnızca bekleyen yüklemeler değişince yeniden çizilir.
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Selector<ChatManager, List<PendingUpload>>(
-                  selector: (_, chat) => chat.pendingUploadsOf(_chatId),
-                  builder: (context, pending, _) =>
-                      StreamBuilder<List<MessageData>>(
-                    stream: _messagesStream,
-                    builder: (context, snap) {
-                      // Akış değişince (ör. odaktan çıkınca) eldeki liste
-                      // yenisi gelene kadar ekranda kalır; yalnızca hiç veri
-                      // yokken yükleniyor gösterilir.
-                      final List<MessageData>? data = snap.data;
-                      if (data == null) {
-                        if (snap.hasError) {
-                          return const Center(
-                            child: Text(_messagesLoadErrorText),
-                          );
-                        }
-                        return const Center(child: CircularProgressIndicator());
-                      }
-
-                      _liveMessages = data;
-                      final List<MessageData> items = _olderMessages.isEmpty
-                          ? data
-                          : [...data, ..._olderMessages];
-
-                      if (items.isEmpty && pending.isEmpty) {
-                        _noteNewMessages(items, focusLayout: false);
-                        return const Center(child: Text('Henüz mesaj yok.'));
-                      }
-
-                      return _buildMessageList(items, pending);
-                    },
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: _JumpToLatestButton(
-                    visible: _showJumpToLatest,
-                    unreadCount: _unreadCount,
-                    onPressed: _jumpToLatest,
-                  ),
-                ),
-              ],
+          Expanded(child: _buildConversation()),
+          if (dietPanelShown) ...[
+            const VerticalDivider(width: 1),
+            SizedBox(
+              width: dietPanelWidth,
+              child: ChatDietPanel(
+                userId: _chatId,
+                onClose: () => setState(() => _dietPanelOpen = false),
+              ),
             ),
-          ),
-
-          _ChatInputRow(
-            controller: _messageController,
-            focusNode: _inputFocusNode,
-            onSend: _sendText,
-            // Ofis öğün yüklemez: öğün fotoğrafını sohbetin sahibi yükler.
-            onMealUpload: _isOfficeSide ? null : _startMealUploadFlow,
-            replyTarget: _replyTarget,
-            replyLabelOf: (message) => _senderLabel(message.senderId),
-          ),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildConversation() {
+    return Column(
+      children: [
+        // Messages list - uses cached stream, doesn't rebuild on ChatManager
+        // changes; yalnızca bekleyen yüklemeler değişince yeniden çizilir.
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Selector<ChatManager, List<PendingUpload>>(
+                selector: (_, chat) => chat.pendingUploadsOf(_chatId),
+                builder: (context, pending, _) =>
+                    StreamBuilder<List<MessageData>>(
+                  stream: _messagesStream,
+                  builder: (context, snap) {
+                    // Akış değişince (ör. odaktan çıkınca) eldeki liste
+                    // yenisi gelene kadar ekranda kalır; yalnızca hiç veri
+                    // yokken yükleniyor gösterilir.
+                    final List<MessageData>? data = snap.data;
+                    if (data == null) {
+                      if (snap.hasError) {
+                        return const Center(
+                          child: Text(_messagesLoadErrorText),
+                        );
+                      }
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    _liveMessages = data;
+                    final List<MessageData> items = _olderMessages.isEmpty
+                        ? data
+                        : [...data, ..._olderMessages];
+
+                    if (items.isEmpty && pending.isEmpty) {
+                      _noteNewMessages(items, focusLayout: false);
+                      return const Center(child: Text('Henüz mesaj yok.'));
+                    }
+
+                    return _buildMessageList(items, pending);
+                  },
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 12,
+                child: _JumpToLatestButton(
+                  visible: _showJumpToLatest,
+                  unreadCount: _unreadCount,
+                  onPressed: _jumpToLatest,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        _ChatInputRow(
+          controller: _messageController,
+          focusNode: _inputFocusNode,
+          onSend: _sendText,
+          // Ofis öğün yüklemez: öğün fotoğrafını sohbetin sahibi yükler.
+          onMealUpload: _isOfficeSide ? null : _startMealUploadFlow,
+          replyTarget: _replyTarget,
+          replyLabelOf: (message) => _senderLabel(message.senderId),
+        ),
+      ],
     );
   }
 
@@ -2069,9 +2113,39 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  /// Galeri penceresinin ekran yüksekliğine oranı; üstte kalan şeride
-  /// basılınca pencere kapanır.
-  static const double _gallerySheetHeightFactor = 0.9;
+  /// Alttan açılan pencerelerin (galeri, diyet) ekran yüksekliğine oranı;
+  /// üstte kalan şeride basılınca pencere kapanır.
+  static const double _sheetHeightFactor = 0.9;
+
+  bool _dietPanelFits(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= _dietPanelBreakpoint;
+
+  void _toggleDiet() {
+    if (_dietPanelFits(context)) {
+      setState(() => _dietPanelOpen = !_dietPanelOpen);
+      return;
+    }
+    _openDietSheet();
+  }
+
+  Future<void> _openDietSheet() {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: _sheetHeightFactor,
+        child: ChatDietPanel(
+          userId: _chatId,
+          onClose: () => DialogUtils.closeOwnRoute(sheetContext),
+        ),
+      ),
+    );
+  }
 
   /// Open the gallery listing every photo uploaded in this chat. Galeri
   /// alttan açılan bir pencerededir: dışına basılınca ya da aşağı
@@ -2087,7 +2161,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (_) => FractionallySizedBox(
-        heightFactor: _gallerySheetHeightFactor,
+        heightFactor: _sheetHeightFactor,
         child: UserMediaGalleryPage(
           userId: _chatId,
           onDeletePhoto: _isOfficeSide ? null : _confirmAndDeleteMealPhoto,

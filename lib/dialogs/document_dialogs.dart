@@ -18,6 +18,7 @@ Future<BloodTestInfo?> showBloodTestUploadDialog(
   required List<String> fileNames,
   List<DateTime> knownTestDates = const [],
   bool remindersAvailable = true,
+  DateTime? pausedThrough,
 }) {
   return showDialog<BloodTestInfo>(
     context: context,
@@ -25,6 +26,7 @@ Future<BloodTestInfo?> showBloodTestUploadDialog(
       fileNames: fileNames,
       knownTestDates: knownTestDates,
       remindersAvailable: remindersAvailable,
+      pausedThrough: pausedThrough,
     ),
   );
 }
@@ -35,6 +37,7 @@ Future<DocumentEdit?> showDocumentEditDialog(
   int sameDateCount = 0,
   List<DateTime> knownTestDates = const [],
   bool remindersAvailable = true,
+  DateTime? pausedThrough,
 }) {
   return showDialog<DocumentEdit>(
     context: context,
@@ -43,6 +46,7 @@ Future<DocumentEdit?> showDocumentEditDialog(
       sameDateCount: sameDateCount,
       knownTestDates: knownTestDates,
       remindersAvailable: remindersAvailable,
+      pausedThrough: pausedThrough,
     ),
   );
 }
@@ -52,11 +56,13 @@ class _BloodTestUploadDialog extends StatefulWidget {
     required this.fileNames,
     required this.knownTestDates,
     required this.remindersAvailable,
+    required this.pausedThrough,
   });
 
   final List<String> fileNames;
   final List<DateTime> knownTestDates;
   final bool remindersAvailable;
+  final DateTime? pausedThrough;
 
   @override
   State<_BloodTestUploadDialog> createState() => _BloodTestUploadDialogState();
@@ -102,6 +108,7 @@ class _BloodTestUploadDialogState extends State<_BloodTestUploadDialog> {
           wantsReminder: _wantsReminder,
           knownTestDates: widget.knownTestDates,
           remindersAvailable: widget.remindersAvailable,
+          pausedThrough: widget.pausedThrough,
           onDateChanged: (DateTime date) => setState(() => _testDate = date),
           onReminderChanged: (bool value) =>
               setState(() => _wantsReminder = value),
@@ -117,12 +124,14 @@ class _DocumentEditDialog extends StatefulWidget {
     required this.sameDateCount,
     required this.knownTestDates,
     required this.remindersAvailable,
+    required this.pausedThrough,
   });
 
   final TestAttachment file;
   final int sameDateCount;
   final List<DateTime> knownTestDates;
   final bool remindersAvailable;
+  final DateTime? pausedThrough;
 
   @override
   State<_DocumentEditDialog> createState() => _DocumentEditDialogState();
@@ -339,6 +348,7 @@ class _DocumentEditDialogState extends State<_DocumentEditDialog> {
               wantsReminder: _wantsReminder,
               knownTestDates: widget.knownTestDates,
               remindersAvailable: widget.remindersAvailable,
+              pausedThrough: widget.pausedThrough,
               onDateChanged: (DateTime date) =>
                   setState(() => _testDate = date),
               onReminderChanged: (bool value) =>
@@ -498,6 +508,7 @@ class _BloodTestFields extends StatelessWidget {
     required this.wantsReminder,
     required this.knownTestDates,
     required this.remindersAvailable,
+    required this.pausedThrough,
     required this.onDateChanged,
     required this.onReminderChanged,
   });
@@ -518,6 +529,7 @@ class _BloodTestFields extends StatelessWidget {
   final bool wantsReminder;
   final List<DateTime> knownTestDates;
   final bool remindersAvailable;
+  final DateTime? pausedThrough;
   final ValueChanged<DateTime> onDateChanged;
   final ValueChanged<bool> onReminderChanged;
 
@@ -592,7 +604,10 @@ class _BloodTestFields extends StatelessWidget {
             color: Colors.blueGrey.shade700,
           )
         else if (wantsReminder && testDate != null)
-          BloodTestReminderPreview(testDate: testDate),
+          BloodTestReminderPreview(
+            testDate: testDate,
+            pausedThrough: pausedThrough,
+          ),
       ],
     );
   }

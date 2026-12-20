@@ -115,14 +115,40 @@ class BloodTestReminderSchedule {
   static bool isDue(DateTime testDate, DateTime now) =>
       !dueDay(testDate).isAfter(DateTime(now.year, now.month, now.day));
 
-  static Map<BloodTestReminderStage, DateTime> plan(
+  static DateTime resumeAfterPause(DateTime pausedThrough) => DateTime(
+      pausedThrough.year,
+      pausedThrough.month,
+      pausedThrough.day + 1,
+      reminderHour,
+      reminderMinute);
+
+  static DateTime planStart(DateTime now, DateTime? pausedThrough) {
+    if (pausedThrough == null) return now;
+    final DateTime resume = resumeAfterPause(pausedThrough);
+    return resume.isAfter(now) ? resume : now;
+  }
+
+  static bool holdsDueDay(
     DateTime testDate,
     DateTime now,
+    DateTime? pausedThrough,
   ) {
-    DateTime notBefore(DateTime at) => at.isAfter(now) ? at : now;
+    if (pausedThrough == null) return false;
+    final DateTime resume = resumeAfterPause(pausedThrough);
+    return resume.isAfter(now) &&
+        fireTime(testDate, BloodTestReminderStage.dueDay).isBefore(resume);
+  }
+
+  static Map<BloodTestReminderStage, DateTime> plan(
+    DateTime testDate,
+    DateTime now, {
+    DateTime? pausedThrough,
+  }) {
+    final DateTime from = planStart(now, pausedThrough);
+    DateTime notBefore(DateTime at) => at.isAfter(from) ? at : from;
     final DateTime due =
         notBefore(fireTime(testDate, BloodTestReminderStage.dueDay));
-    if (isDue(testDate, now)) {
+    if (isDue(testDate, from)) {
       return {BloodTestReminderStage.dueDay: due};
     }
     return {
@@ -140,6 +166,8 @@ class BloodTestReminderSync {
     required this.written,
     required this.removed,
     this.remindersAllowed = true,
+    this.moved = 0,
+    this.pausedThrough,
   });
 
   final DateTime? latestTestDate;
@@ -147,8 +175,21 @@ class BloodTestReminderSync {
   final int written;
   final int removed;
   final bool remindersAllowed;
+  final int moved;
+  final DateTime? pausedThrough;
 
   bool get hasBloodTests => latestTestDate != null;
+
+  DateTime? heldUntil(DateTime now) {
+    final DateTime? testDate = remindFor;
+    final DateTime? paused = pausedThrough;
+    if (testDate == null ||
+        paused == null ||
+        !BloodTestReminderSchedule.holdsDueDay(testDate, now, paused)) {
+      return null;
+    }
+    return BloodTestReminderSchedule.resumeAfterPause(paused);
+  }
 }
 
 class AdminNotification {
@@ -163,6 +204,7 @@ class AdminNotification {
   static const String userNameField = 'userName';
   static const String testDateField = 'testDate';
   static const String stageField = 'stage';
+  static const String pausedThroughField = 'pausedThrough';
   static const String dayField = 'day';
   static const String customersField = 'customers';
   static const String supersededField = 'superseded';
@@ -185,6 +227,7 @@ class AdminNotification {
   final String? userName;
   final DateTime? testDate;
   final BloodTestReminderStage? stage;
+  final DateTime? pausedThrough;
 
   final List<NotificationCustomer> customers;
 
@@ -205,6 +248,7 @@ class AdminNotification {
     this.userName,
     this.testDate,
     this.stage,
+    this.pausedThrough,
     this.customers = const [],
     this.superseded = false,
     this.onlyFor,
@@ -237,6 +281,7 @@ class AdminNotification {
         : const [];
 
     final Object? testDate = data[testDateField];
+    final Object? pausedThrough = data[pausedThroughField];
     final Object? userId = data[userIdField];
     final Object? userName = data[userNameField];
     final Object? title = data[titleField];
@@ -254,6 +299,9 @@ class AdminNotification {
       testDate:
           testDate is Timestamp ? calendarDayFromTimestamp(testDate) : null,
       stage: BloodTestReminderStage.fromValue(data[stageField]),
+      pausedThrough: pausedThrough is Timestamp
+          ? calendarDayFromTimestamp(pausedThrough)
+          : null,
       customers: customers,
       superseded: data[supersededField] == true,
       onlyFor: onlyFor is String && onlyFor.isNotEmpty ? onlyFor : null,
@@ -278,6 +326,7 @@ class AdminNotification {
         userName: userName,
         testDate: testDate,
         stage: stage,
+        pausedThrough: pausedThrough,
         customers: customers,
         superseded: superseded,
         onlyFor: onlyFor,
@@ -292,6 +341,14 @@ class AdminNotification {
     BloodTestReminderStage stage,
   ) =>
       'bloodTest_${userId}_${DateFormatter.formatIsoDate(testDate)}_${stage.value}';
+
+  static String bloodTestHeldReminderId(
+    String userId,
+    DateTime testDate,
+    DateTime pausedThrough,
+  ) =>
+      '${bloodTestReminderId(userId, testDate, BloodTestReminderStage.dueDay)}'
+      '_${DateFormatter.formatIsoDate(pausedThrough)}';
 
   static String bloodTestReminderTitle(BloodTestReminderStage stage) {
     switch (stage) {
@@ -317,6 +374,19 @@ class AdminNotification {
             'Yeni kan tahlili zamanı.';
     }
   }
+
+  static const String bloodTestHeldReminderTitle =
+      'Kan tahlili için verilen tarih geçti';
+
+  static String bloodTestHeldReminderBody(
+    String userName,
+    DateTime testDate,
+    DateTime pausedThrough,
+  ) =>
+      '$userName · ${DateFormatter.formatNumericDate(testDate)} tarihli '
+      'tahlilin üzerinden 3 ay geçti. Danışanın verdiği tarih '
+      '(${DateFormatter.formatNumericDate(pausedThrough)}) geçti, yeni tahlil '
+      'henüz yüklenmedi.';
 
   static String missingBloodTestsId(String day) => 'missingBloodTests_$day';
 

@@ -4,16 +4,26 @@ import '../models/admin_notification.dart';
 import '../utils/date_formatter.dart';
 
 class BloodTestReminderPreview extends StatelessWidget {
-  const BloodTestReminderPreview({super.key, required this.testDate, this.now});
+  const BloodTestReminderPreview({
+    super.key,
+    required this.testDate,
+    this.now,
+    this.pausedThrough,
+  });
 
   final DateTime testDate;
   final DateTime? now;
+  final DateTime? pausedThrough;
 
   @override
   Widget build(BuildContext context) {
     final DateTime now = this.now ?? DateTime.now();
+    final DateTime? pausedThrough = this.pausedThrough;
     final Map<BloodTestReminderStage, DateTime> plan =
-        BloodTestReminderSchedule.plan(testDate, now);
+        BloodTestReminderSchedule.plan(testDate, now,
+            pausedThrough: pausedThrough);
+    final bool held =
+        BloodTestReminderSchedule.holdsDueDay(testDate, now, pausedThrough);
     final bool alreadyDue =
         !plan[BloodTestReminderStage.dueDay]!.isAfter(now);
 
@@ -26,19 +36,36 @@ class BloodTestReminderPreview extends StatelessWidget {
           : DateFormatter.formatLongDateTime(fireAt);
     }
 
-    final List<String> lines = alreadyDue
-        ? [
-            'Bu tahlilin üzerinden 3 ay geçmiş. Hatırlatma yüklenince hemen '
-                'Sistem bildirimlerine düşer.',
-          ]
-        : [
-            if (plan.containsKey(BloodTestReminderStage.dayBefore))
-              '${whenOf(BloodTestReminderStage.dayBefore)} · 3 ay dolmadan '
-                  '1 gün önce',
-            '${whenOf(BloodTestReminderStage.dueDay)} · 3 ay doluyor',
-          ];
+    final List<String> lines;
+    if (held) {
+      final DateTime resume = plan[BloodTestReminderStage.dueDay]!;
+      lines = [
+        'Danışanın verdiği tarih '
+            '(${DateFormatter.formatLongDate(pausedThrough!)}) dahil '
+            'hatırlatma yapılmaz. Tahlil o güne kadar yenilenmezse hatırlatma '
+            '${DateFormatter.formatLongDateTime(resume)} itibarıyla Sistem '
+            'bildirimlerine düşer.',
+      ];
+    } else if (alreadyDue) {
+      lines = [
+        'Bu tahlilin üzerinden 3 ay geçmiş. Hatırlatma yüklenince hemen '
+            'Sistem bildirimlerine düşer.',
+      ];
+    } else {
+      lines = [
+        if (plan.containsKey(BloodTestReminderStage.dayBefore))
+          '${whenOf(BloodTestReminderStage.dayBefore)} · 3 ay dolmadan '
+              '1 gün önce',
+        '${whenOf(BloodTestReminderStage.dueDay)} · 3 ay doluyor',
+      ];
+    }
 
     final Color color = alreadyDue ? Colors.orange.shade800 : Colors.deepPurple;
+    final IconData icon = held
+        ? Icons.notifications_paused_outlined
+        : alreadyDue
+            ? Icons.warning_amber_rounded
+            : Icons.notifications_active_outlined;
     return Container(
       margin: const EdgeInsets.only(top: 4, bottom: 4),
       padding: const EdgeInsets.all(12),
@@ -50,13 +77,7 @@ class BloodTestReminderPreview extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            alreadyDue
-                ? Icons.warning_amber_rounded
-                : Icons.notifications_active_outlined,
-            size: 20,
-            color: color,
-          ),
+          Icon(icon, size: 20, color: color),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

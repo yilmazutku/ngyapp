@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../dialogs/document_dialogs.dart';
 import '../models/admin_notification.dart';
+import '../models/blood_test_note.dart';
 import '../models/test_attachment.dart';
 import '../providers/blood_test_provider.dart';
 import '../providers/test_provider.dart';
@@ -71,6 +72,23 @@ class _TestsTabState extends State<TestsTab>
     super.initState();
     _filesFuture = _fetchFiles();
     _loadReminderAvailability();
+    _loadNote();
+  }
+
+  Future<void> _loadNote() async {
+    try {
+      await Provider.of<BloodTestProvider>(context, listen: false)
+          .fetchNote(widget.userId);
+    } catch (e) {
+      return;
+    }
+  }
+
+  DateTime? get _pausedThrough {
+    final BloodTestNote? note =
+        Provider.of<BloodTestProvider>(context, listen: false)
+            .noteOf(widget.userId);
+    return note?.waitUntil;
   }
 
   Future<void> _loadReminderAvailability() async {
@@ -148,6 +166,7 @@ class _TestsTabState extends State<TestsTab>
         fileNames: [for (final PlatformFile file in result.files) file.name],
         knownTestDates: TestAttachment.testDatesOf(files),
         remindersAvailable: _remindersAvailable,
+        pausedThrough: _pausedThrough,
       );
       if (bloodTest == null || !mounted) return;
     }
@@ -275,12 +294,20 @@ class _TestsTabState extends State<TestsTab>
       return notes;
     }
     if (edited != null && edited.wantsReminder) {
+      final String dueText = DateFormatter.formatLongDate(
+          BloodTestReminderSchedule.dueDay(edited.testDate));
       if (latest != null && latest.isAfter(edited.testDate)) {
         notes.add('Danışanın daha yeni tarihli '
             '(${DateFormatter.formatNumericDate(latest)}) bir kan tahlili '
             'olduğu için bu tahlile 3 ay hatırlatması kurulmadı.');
       } else if (sync.written == 0) {
         notes.add('Bu tarihli tahlilin 3 ay hatırlatması zaten kurulu.');
+      } else if (sync.heldUntil(now) case final DateTime heldUntil) {
+        notes.add('Danışanın verdiği tarih '
+            '(${DateFormatter.formatLongDate(sync.pausedThrough!)}) dahil '
+            'hatırlatma yapılmadığı için 3 ay hatırlatması '
+            '${DateFormatter.formatLongDate(heldUntil)} saat '
+            '${DateFormatter.formatTime(heldUntil)}\'a ertelendi.');
       } else if (BloodTestReminderSchedule.isDue(edited.testDate, now)) {
         final DateTime dueFire = BloodTestReminderSchedule.plan(
             edited.testDate, now)[BloodTestReminderStage.dueDay]!;
@@ -290,10 +317,15 @@ class _TestsTabState extends State<TestsTab>
                 'bildirimlerine düşer.'
             : 'Tahlilin üzerinden 3 ay geçtiği için hatırlatma Sistem '
                 'bildirimlerine düştü.');
+      } else if (!BloodTestReminderSchedule.plan(edited.testDate, now,
+              pausedThrough: sync.pausedThrough)
+          .containsKey(BloodTestReminderStage.dayBefore)) {
+        notes.add('3 ay hatırlatması $dueText için kuruldu; bir gün önceki '
+            'hatırlatma danışanın verdiği tarihe denk geldiği için '
+            'kurulmadı.');
       } else {
-        notes.add('3 ay hatırlatması '
-            '${DateFormatter.formatLongDate(BloodTestReminderSchedule.dueDay(edited.testDate))} '
-            've bir gün öncesi için kuruldu.');
+        notes.add('3 ay hatırlatması $dueText ve bir gün öncesi için '
+            'kuruldu.');
       }
     }
     if (remindFor != null &&
@@ -321,6 +353,7 @@ class _TestsTabState extends State<TestsTab>
       sameDateCount: sameDate.length,
       knownTestDates: TestAttachment.testDatesOf(files),
       remindersAvailable: _remindersAvailable,
+      pausedThrough: _pausedThrough,
     );
     if (edit == null || !mounted) return;
 

@@ -421,6 +421,7 @@ class AdminNotificationsProvider extends ChangeNotifier
     required String userName,
     required Map<DateTime, bool> testDates,
     bool remindersAllowed = true,
+    DateTime? pausedThrough,
   }) async {
     final DateTime now = DateTime.now();
     final Map<DateTime, bool> days = {};
@@ -436,11 +437,23 @@ class AdminNotificationsProvider extends ChangeNotifier
         remindersAllowed && latest != null && days[latest] == true
             ? latest
             : null;
+    final DateTime? paused =
+        pausedThrough == null ? null : _dayOf(pausedThrough);
+    final Map<String, _PlannedReminder> planned = remindFor == null
+        ? const {}
+        : _plannedReminders(userId, remindFor, now, paused);
 
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _collection
         .where(AdminNotification.userIdField, isEqualTo: userId)
         .get();
+    final Set<String> existing = {
+      for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
+          in snapshot.docs)
+        doc.id,
+    };
     final List<DocumentReference<Map<String, dynamic>>> stale = [];
+    final Map<DocumentReference<Map<String, dynamic>>, DateTime> moved = {};
+    bool dueDayFired = false;
     for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
         in snapshot.docs) {
       final AdminNotification? n = AdminNotification.fromDocument(doc);
@@ -452,27 +465,106 @@ class AdminNotificationsProvider extends ChangeNotifier
         continue;
       }
       final DateTime day = _dayOf(reminderTestDate);
-      if (!days.containsKey(day) || (day != remindFor && !n.isDueAt(now))) {
+      if (!days.containsKey(day)) {
         stale.add(doc.reference);
+        continue;
+      }
+      if (n.isDueAt(now)) {
+        if (day == remindFor && n.stage == BloodTestReminderStage.dueDay) {
+          dueDayFired = true;
+        }
+        continue;
+      }
+      final _PlannedReminder? plan = planned[doc.id];
+      if (plan == null) {
+        stale.add(doc.reference);
+      } else if (plan.fireAt != n.fireAt) {
+        moved[doc.reference] = plan.fireAt;
       }
     }
     await _deleteAll(stale);
+    await _updateFireTimes(moved);
 
-    final int written = remindFor == null
-        ? 0
-        : await _writeBloodTestReminders(
-            userId: userId,
-            userName: userName,
-            testDate: remindFor,
-            now: now,
-          );
+    final WriteBatch batch = _db.batch();
+    int written = 0;
+    planned.forEach((String id, _PlannedReminder plan) {
+      if (existing.contains(id)) return;
+      if (dueDayFired &&
+          plan.stage == BloodTestReminderStage.dueDay &&
+          plan.pausedThrough == null) {
+        return;
+      }
+      written++;
+      batch.set(
+          _collection.doc(id), _bloodTestReminderData(userId, userName, plan));
+    });
+    if (written > 0) await batch.commit();
     return BloodTestReminderSync(
       latestTestDate: latest,
       remindFor: remindFor,
       written: written,
       removed: stale.length,
       remindersAllowed: remindersAllowed,
+      moved: moved.length,
+      pausedThrough: paused,
     );
+  }
+
+  static Map<String, _PlannedReminder> _plannedReminders(
+    String userId,
+    DateTime testDate,
+    DateTime now,
+    DateTime? pausedThrough,
+  ) {
+    final bool held =
+        BloodTestReminderSchedule.holdsDueDay(testDate, now, pausedThrough);
+    final Map<String, _PlannedReminder> planned = {};
+    BloodTestReminderSchedule.plan(testDate, now, pausedThrough: pausedThrough)
+        .forEach((BloodTestReminderStage stage, DateTime fireAt) {
+      final bool isHeld = held && stage == BloodTestReminderStage.dueDay;
+      final String id = isHeld
+          ? AdminNotification.bloodTestHeldReminderId(
+              userId, testDate, pausedThrough!)
+          : AdminNotification.bloodTestReminderId(userId, testDate, stage);
+      planned[id] = _PlannedReminder(
+        testDate: testDate,
+        stage: stage,
+        fireAt: fireAt,
+        pausedThrough: isHeld ? pausedThrough : null,
+      );
+    });
+    return planned;
+  }
+
+  Map<String, Object?> _bloodTestReminderData(
+    String userId,
+    String userName,
+    _PlannedReminder plan,
+  ) {
+    final DateTime? pausedThrough = plan.pausedThrough;
+    return {
+      AdminNotification.typeField:
+          AdminNotificationType.bloodTestReminder.value,
+      AdminNotification.titleField: pausedThrough == null
+          ? AdminNotification.bloodTestReminderTitle(plan.stage)
+          : AdminNotification.bloodTestHeldReminderTitle,
+      AdminNotification.bodyField: pausedThrough == null
+          ? AdminNotification.bloodTestReminderBody(
+              userName, plan.testDate, plan.stage)
+          : AdminNotification.bloodTestHeldReminderBody(
+              userName, plan.testDate, pausedThrough),
+      AdminNotification.fireAtField: Timestamp.fromDate(plan.fireAt),
+      AdminNotification.userIdField: userId,
+      AdminNotification.userNameField: userName,
+      AdminNotification.testDateField: calendarDayToTimestamp(plan.testDate),
+      AdminNotification.stageField: plan.stage.value,
+      if (pausedThrough != null)
+        AdminNotification.pausedThroughField:
+            calendarDayToTimestamp(pausedThrough),
+      AdminNotification.createdAtField: FieldValue.serverTimestamp(),
+      AdminNotification.createdByField: _currentUid,
+      AdminNotification.readByField: <String, Object>{},
+    };
   }
 
   Future<Set<String>> pendingBloodTestReminderUserIds(DateTime now) async {
@@ -510,65 +602,36 @@ class AdminNotificationsProvider extends ChangeNotifier
           stage == null) {
         continue;
       }
-      final DateTime planned =
-          BloodTestReminderSchedule.fireTime(testDate, stage);
+      final DateTime? pausedThrough = n.pausedThrough;
+      final DateTime planned = pausedThrough == null
+          ? BloodTestReminderSchedule.fireTime(testDate, stage)
+          : BloodTestReminderSchedule.resumeAfterPause(pausedThrough);
       if (planned.isAfter(now) && planned != n.fireAt) {
         moved[doc.reference] = planned;
       }
     }
+    await _updateFireTimes(moved);
+    return moved.length;
+  }
+
+  Future<void> _updateFireTimes(
+      Map<DocumentReference<Map<String, dynamic>>, DateTime> fireTimes) async {
     final List<DocumentReference<Map<String, dynamic>>> refs =
-        moved.keys.toList();
+        fireTimes.keys.toList();
     for (int start = 0; start < refs.length; start += _batchLimit) {
       final WriteBatch batch = _db.batch();
       for (final DocumentReference<Map<String, dynamic>> ref
           in refs.skip(start).take(_batchLimit)) {
         batch.update(ref, {
-          AdminNotification.fireAtField: Timestamp.fromDate(moved[ref]!),
+          AdminNotification.fireAtField: Timestamp.fromDate(fireTimes[ref]!),
         });
       }
       await batch.commit();
     }
-    return refs.length;
   }
 
   static DateTime _dayOf(DateTime date) =>
       DateTime(date.year, date.month, date.day);
-
-  Future<int> _writeBloodTestReminders({
-    required String userId,
-    required String userName,
-    required DateTime testDate,
-    required DateTime now,
-  }) async {
-    final WriteBatch batch = _db.batch();
-    int written = 0;
-    for (final MapEntry<BloodTestReminderStage, DateTime> entry
-        in BloodTestReminderSchedule.plan(testDate, now).entries) {
-      final BloodTestReminderStage stage = entry.key;
-      final DocumentReference<Map<String, dynamic>> ref = _collection
-          .doc(AdminNotification.bloodTestReminderId(userId, testDate, stage));
-      if ((await ref.get()).exists) continue;
-      written++;
-      batch.set(ref, {
-        AdminNotification.typeField:
-            AdminNotificationType.bloodTestReminder.value,
-        AdminNotification.titleField:
-            AdminNotification.bloodTestReminderTitle(stage),
-        AdminNotification.bodyField:
-            AdminNotification.bloodTestReminderBody(userName, testDate, stage),
-        AdminNotification.fireAtField: Timestamp.fromDate(entry.value),
-        AdminNotification.userIdField: userId,
-        AdminNotification.userNameField: userName,
-        AdminNotification.testDateField: calendarDayToTimestamp(testDate),
-        AdminNotification.stageField: stage.value,
-        AdminNotification.createdAtField: FieldValue.serverTimestamp(),
-        AdminNotification.createdByField: _currentUid,
-        AdminNotification.readByField: <String, Object>{},
-      });
-    }
-    if (written > 0) await batch.commit();
-    return written;
-  }
 
   Stream<List<AdminNotification>> remindersOf(String userId) {
     return _collection
@@ -751,4 +814,18 @@ class AdminNotificationsProvider extends ChangeNotifier
       AdminNotification.createdByField: _currentUid,
     }, SetOptions(merge: true));
   }
+}
+
+class _PlannedReminder {
+  const _PlannedReminder({
+    required this.testDate,
+    required this.stage,
+    required this.fireAt,
+    this.pausedThrough,
+  });
+
+  final DateTime testDate;
+  final BloodTestReminderStage stage;
+  final DateTime fireAt;
+  final DateTime? pausedThrough;
 }

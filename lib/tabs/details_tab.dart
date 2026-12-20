@@ -7,6 +7,7 @@ import '../providers/chat_manager_new.dart';
 import '../providers/user_provider.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/date_formatter.dart';
+import '../widgets/blood_test_note_view.dart';
 import '../widgets/blood_test_status_card.dart';
 import '../widgets/labeled_action_button.dart';
 
@@ -291,7 +292,14 @@ class _DetailsTabState extends State<DetailsTab>
                 if (!_isEditing) ...[
                   _buildUserCard(user),
                   if (!ChatManager.isAdminUid(user.userId))
-                    BloodTestStatusCard(userId: user.userId),
+                    BloodTestStatusCard(
+                      userId: user.userId,
+                      footer: BloodTestNoteSection(
+                        userId: user.userId,
+                        customerName:
+                            user.fullName.isEmpty ? user.email : user.fullName,
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Row(
