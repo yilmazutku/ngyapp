@@ -158,7 +158,7 @@ class FcmService {
     _navigatorKey = navigatorKey;
 
     // Request notification permissions
-    await _requestPermissions();
+    unawaited(_requestPermissions());
     
     // IMPORTANT: Disable system push notification when app is in foreground.
     // This prevents duplicate notifications (system + in-app banner).
@@ -181,10 +181,7 @@ class FcmService {
     await clearBadge();
 
     // Handle app launch from terminated state
-    final initialMessage = await _messaging.getInitialMessage();
-    if (initialMessage != null) {
-      _tapGate.open(initialMessage.data);
-    }
+    unawaited(_openInitialMessage());
 
     // Listen to auth state changes to save token when user logs in
     _auth.authStateChanges().listen((user) {
@@ -197,6 +194,15 @@ class FcmService {
     });
 
     return true;
+  }
+
+  Future<void> _openInitialMessage() async {
+    try {
+      final RemoteMessage? message = await _messaging.getInitialMessage();
+      if (message == null) return;
+      final User? user = await _auth.authStateChanges().first;
+      if (user != null) _tapGate.open(message.data);
+    } catch (_) {}
   }
 
   void setNavigatorKey(GlobalKey<NavigatorState> navigatorKey) {
