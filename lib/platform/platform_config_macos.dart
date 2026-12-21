@@ -1,4 +1,3 @@
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/widgets.dart';
 
 import '../services/fcm_service.dart';
@@ -18,8 +17,6 @@ import 'platform_config.dart';
 /// - Add network client entitlement
 /// - Sign app with proper provisioning profile
 class MacosPlatformConfig implements PlatformConfig {
-  final FirebaseMessaging _messaging = FirebaseMessaging.instance;
-
   GlobalKey<NavigatorState>? _navigatorKey;
 
   @override
@@ -44,30 +41,6 @@ class MacosPlatformConfig implements PlatformConfig {
 
   @override
   Future<void> configurePushNotifications() async {
-    // Set foreground notification presentation options
-    await _messaging.setForegroundNotificationPresentationOptions(
-      alert: true, // Show alert banner in Notification Center
-      badge: true, // Update dock badge
-      sound: true, // Play sound
-    );
-
-    // Request notification permissions
-    await _messaging.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-      provisional: false,
-      announcement: false,
-      carPlay: false,
-      criticalAlert: false,
-    );
-
-    // Get APNs token (macOS also uses APNs like iOS)
-    try {
-      await _messaging.getAPNSToken();
-    } catch (e) {
-    }
-
     // Initialize FCM service
     await FcmService().initFcmService(navigatorKey: _navigatorKey!);
   }
