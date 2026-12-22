@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngy_app/models/admin_notification.dart';
@@ -16,6 +17,8 @@ class _FakeScheduler implements AdminNotificationScheduler {
   final List<String> shown = [];
 
   bool showFails = false;
+
+  bool scheduleFails = false;
 
   @override
   Future<bool> showNow({
@@ -36,6 +39,7 @@ class _FakeScheduler implements AdminNotificationScheduler {
     required String body,
     required DateTime fireAt,
   }) async {
+    if (scheduleFails) return false;
     scheduled[docId] = fireAt;
     return true;
   }
@@ -73,8 +77,10 @@ void main() {
 
   late _FakeScheduler scheduler;
   late List<String> banners;
+  late DateTime deviceTime;
 
   setUp(() {
+    deviceTime = now;
     SharedPreferences.setMockInitialValues({});
     scheduler = _FakeScheduler();
     banners = [];
@@ -86,7 +92,7 @@ void main() {
         banner: ({required title, required body, required data}) =>
             banners.add(title),
         osShowsInForeground: android,
-        clock: () => now,
+        clock: () => deviceTime,
       );
 
   AdminNotification notification(String id, DateTime fireAt,
@@ -99,6 +105,12 @@ void main() {
         fireAt: fireAt,
         readBy: read ? {uid: now} : const {},
       );
+
+  Future<Set<String>> recordedIds(String kind) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String raw = prefs.getString('adminNotifications.$kind.$uid')!;
+    return (jsonDecode(raw) as Map<String, dynamic>).keys.toSet();
+  }
 
   for (final bool android in [false, true]) {
     final String platform = android ? 'Android' : 'iOS';
@@ -334,6 +346,52 @@ void main() {
     scheduler.scheduled.clear();
     await d.syncUpcoming(upcoming);
     expect(scheduler.scheduled.keys, ['r']);
+  });
+
+  test('dışarıdan iptal edilen kurulum yeniden kurulamazsa bildirim '
+      'kaybolmaz, vakti gelince sistem bildirimi olarak gösterilir', () async {
+    final AdminNotificationDelivery d = delivery(android: false);
+    await d.attach(uid);
+    final DateTime fireAt = now.add(const Duration(hours: 1));
+    final List<AdminNotification> upcoming = [notification('r', fireAt)];
+    await d.syncUpcoming(upcoming);
+    scheduler.scheduled.clear();
+    scheduler.scheduleFails = true;
+    await d.syncUpcoming(upcoming);
+
+    await d.announce(
+      due: upcoming,
+      now: fireAt,
+      inForeground: false,
+      inBackground: true,
+      becameDueInForeground: const {},
+    );
+    expect(scheduler.shown, ['r']);
+  });
+
+  test('30 günden eski kayıtlar cihazdan silinir, yenileri kalır', () async {
+    final AdminNotificationDelivery d = delivery(android: false);
+    await d.attach(uid);
+
+    Future<void> announceOn(int day, String id) {
+      deviceTime = now.add(Duration(days: day));
+      return d.announce(
+        due: [notification(id, deviceTime)],
+        now: deviceTime,
+        inForeground: true,
+        becameDueInForeground: const {},
+      );
+    }
+
+    await d.syncUpcoming([notification('kurulu', now)]);
+    await announceOn(0, 'ilk');
+    await announceOn(29, 'ikinci');
+    expect(await recordedIds('scheduled'), {'kurulu'});
+    expect(await recordedIds('announced'), {'ilk', 'ikinci'});
+
+    await announceOn(31, 'ucuncu');
+    expect(await recordedIds('scheduled'), isEmpty);
+    expect(await recordedIds('announced'), {'ikinci', 'ucuncu'});
   });
 
   test('oturum açıkken bırakılınca kurulumlar cihazda kalır', () async {

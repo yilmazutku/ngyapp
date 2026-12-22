@@ -52,6 +52,9 @@ class FcmService {
   /// once per stacked listener.
   StreamSubscription<String>? _tokenRefreshSub;
 
+  static const int _apnsTokenAttempts = 60;
+  static const Duration _apnsTokenRetryDelay = Duration(milliseconds: 500);
+
   // ===== Notification Configuration Flags =====
   
   // --- In-App Notification Flags ---
@@ -584,13 +587,26 @@ class FcmService {
     try {
       _listenForTokenRefresh();
 
+      if (Platform.isIOS || Platform.isMacOS) {
+        await waitForApnsToken(_messaging.getAPNSToken);
+      }
       final token = await deviceToken();
-      if (token == null) {
+      if (token == null || _auth.currentUser?.uid != user.uid) {
         return;
       }
 
       await _saveTokenIfChanged(user.uid, token);
     } catch (e) {
+    }
+  }
+
+  @visibleForTesting
+  static Future<void> waitForApnsToken(
+    Future<String?> Function() readApnsToken,
+  ) async {
+    for (int attempt = 0; attempt < _apnsTokenAttempts; attempt++) {
+      if (await readApnsToken() != null) return;
+      await Future<void>.delayed(_apnsTokenRetryDelay);
     }
   }
 
