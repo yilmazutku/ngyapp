@@ -12,12 +12,15 @@ class AdminNotificationDelivery {
     AdminNotificationScheduler? local,
     AdminNotificationBanner? banner,
     bool? osShowsInForeground,
+    DateTime Function()? clock,
   })  : _local = local ?? const _DeviceNotificationScheduler(),
         _banner = banner ?? _showFcmBanner,
-        _osShowsInForeground = osShowsInForeground ?? Platform.isAndroid;
+        _osShowsInForeground = osShowsInForeground ?? Platform.isAndroid,
+        _clock = clock ?? DateTime.now;
 
   final AdminNotificationScheduler _local;
   final AdminNotificationBanner _banner;
+  final DateTime Function() _clock;
 
   final bool _osShowsInForeground;
 
@@ -103,7 +106,7 @@ class AdminNotificationDelivery {
     final String? uid = _uid;
     if (uid == null) return;
     final int oldest =
-        DateTime.now().subtract(_keepRecordsFor).millisecondsSinceEpoch;
+        _clock().subtract(_keepRecordsFor).millisecondsSinceEpoch;
     _scheduled.removeWhere((_, fireAt) => fireAt < oldest);
     _announced.removeWhere((_, fireAt) => fireAt < oldest);
     try {
@@ -147,7 +150,7 @@ class AdminNotificationDelivery {
     }
     if (_uid != uid) return;
 
-    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int now = _clock().millisecondsSinceEpoch;
     final int before = _scheduled.length;
     _scheduled.removeWhere(
         (docId, fireAt) => fireAt > now && !pending.contains(docId));

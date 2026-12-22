@@ -32,3 +32,4 @@
 
 ## Test
 - Sayfanın kendisi yerine aynı mantığın bir kopyasıyla (platform taklidiyle, `debugDefaultTargetPlatformOverride`) yazılan testlerde başka platformlar deneniyorsa **iOS da mutlaka denenir**; iOS listeden çıkarılmaz.
+- **Test sabit bir tarih kullanıyorsa** (ör. `final DateTime now = DateTime(2026, 11, 6, 9, 0, 5)`) test edilen kod saati kendisi `DateTime.now()`'dan okumaz: saat dışarıdan verilir (ör. `AdminNotificationDelivery`'nin `clock` parametresi) ve testte o tarihe bağlanır. Yoksa test, gerçek tarih ilerleyince kendiliğinden bozulur: `admin_notification_delivery_test.dart`, 30 günlük kayıt temizliği gerçek saatle yapıldığı için 6 Aralık 2026'da böyle bozuldu.
