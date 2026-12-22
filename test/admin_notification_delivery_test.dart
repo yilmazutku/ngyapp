@@ -86,6 +86,7 @@ void main() {
         banner: ({required title, required body, required data}) =>
             banners.add(title),
         osShowsInForeground: android,
+        clock: () => now,
       );
 
   AdminNotification notification(String id, DateTime fireAt,
@@ -253,6 +254,7 @@ void main() {
       local: gated,
       banner: ({required title, required body, required data}) {},
       osShowsInForeground: false,
+      clock: () => now,
     );
     await d.attach(uid);
 
