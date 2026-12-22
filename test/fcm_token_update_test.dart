@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -250,6 +252,47 @@ void main() {
     test('çevrimdışı çıkış listeye dokunmaz', () {
       expect(FcmService.tokenRemovalUpdate(nilay, 'tel', null)!.keys,
           ['fcmToken', 'fcmTokens']);
+    });
+  });
+
+  group('iOS: jeton kaydı Apple jetonunu (APNs) bekler', () {
+    late int reads;
+    late bool done;
+    String? apnsToken;
+
+    setUp(() {
+      reads = 0;
+      done = false;
+      apnsToken = null;
+    });
+
+    void startWaiting() => unawaited(FcmService.waitForApnsToken(() async {
+          reads++;
+          return apnsToken;
+        }).then((_) => done = true));
+
+    testWidgets('hazırsa beklemez', (tester) async {
+      apnsToken = 'apns';
+      startWaiting();
+      await tester.pump();
+      expect(done, isTrue);
+      expect(reads, 1);
+    });
+
+    testWidgets('açılıştan sonra gelirse gelene kadar bekler', (tester) async {
+      startWaiting();
+      await tester.pump(const Duration(seconds: 5));
+      expect(done, isFalse);
+
+      apnsToken = 'apns';
+      await tester.pump(const Duration(seconds: 1));
+      expect(done, isTrue);
+    });
+
+    testWidgets('hiç gelmezse sonsuza kadar beklemez', (tester) async {
+      startWaiting();
+      await tester.pump(const Duration(minutes: 1));
+      expect(done, isTrue);
     });
   });
 }

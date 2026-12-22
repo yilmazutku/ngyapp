@@ -343,6 +343,8 @@ class NotificationService {
 
   static const String _adminPayloadPrefix = 'adminNotification:';
 
+  static const Duration _showReadyTimeout = Duration(seconds: 2);
+
   static const int _adminIdBase = 200000000;
   static const int _adminIdRange = 100000000;
 
@@ -400,7 +402,8 @@ class NotificationService {
     String? notificationKey,
   }) async {
     try {
-      final isReady = await _ensureInitialized();
+      final isReady = await _ensureInitialized()
+          .timeout(_showReadyTimeout, onTimeout: () => false);
       if (!isReady) return false;
       await _notifications.show(
         adminNotificationId(notificationKey ?? docId),
